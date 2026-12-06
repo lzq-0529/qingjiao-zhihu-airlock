@@ -198,7 +198,7 @@ function ShellFrame() {
             <BrandMark size={30} />
             <div className="brand-copy">
               <strong>青椒智能脱敏</strong>
-              <span>外贸涉密脱敏 · 知乎直答审单</span>
+              <span>本地隐私气闸 · MCP</span>
             </div>
           </div>
 

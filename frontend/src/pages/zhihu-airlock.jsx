@@ -25,19 +25,19 @@ import { getJson, postJson } from "../app/api";
 
 const AUDIT_PRESETS = [
   {
-    label: "查付款与信用证陷阱",
+    label: "付款与 L/C",
     focus: "审阅这份合同里的付款方式、90 天远期信用证（Usance L/C）软条款与模具知识产权归属风险，给出可以直接发给买方的修改措辞。",
   },
   {
-    label: "查数据出境 / GDPR 合规风险",
+    label: "GDPR 出境",
     focus: "重点排查这份文稿中的跨境数据传输、欧盟 GDPR / 中国 PIPL 合规风险和违约赔偿上限，给出整改建议。",
   },
   {
-    label: "查模具与知识产权漏洞",
+    label: "模具与 IP",
     focus: "分析模具开发费垫付、背景知识产权与固件源码归属条款的不对等风险，给出保护卖方的修订方案。",
   },
   {
-    label: "识别诈骗信号并起草回复",
+    label: "BEC 防骗",
     focus: "排查工单/邮件中的变更收款账户诈骗（BEC）信号、D/P 托收拒付风险与不合理扣款，并起草专业英文应对回复模板。",
   },
 ];
@@ -252,6 +252,31 @@ export function ZhihuAirlockPage({
     onAuditBgChange?.({ running: anyRunning, elapsed: maxElapsed, justFinished: false });
   }, [runningIds, auditElapsedByDoc, onAuditBgChange]);
 
+  // Auto-load verified cached Zhida audit immediately for preloaded demo samples (0 quota burned, instant highlight!)
+  const autoAuditedRef = React.useRef(new Set());
+  useEffect(() => {
+    if (!isActive || !activeDoc?.id || !activeDoc.ready_for_airlock) return;
+    if (!String(activeDoc.name || "").startsWith("示例-")) return;
+    if (auditResultsByDoc[activeDoc.id] || auditingDocIds[activeDoc.id]) return;
+    if (autoAuditedRef.current.has(activeDoc.id)) return;
+    autoAuditedRef.current.add(activeDoc.id);
+    const targetId = activeDoc.id;
+    const defaultFocus = defaultFocusForDocName(activeDoc.name);
+    setAuditingDocIds((prev) => ({ ...prev, [targetId]: true }));
+    postJson(`/api/zhihu/documents/${encodeURIComponent(targetId)}/audit`, {
+      focus: defaultFocus,
+      simulate_tamper: false,
+    })
+      .then((res) => {
+        setAuditResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
+        setReportTab(res?.restore_result?.ok ? "restored" : "redacted");
+      })
+      .catch(() => {})
+      .finally(() => {
+        setAuditingDocIds((prev) => ({ ...prev, [targetId]: false }));
+      });
+  }, [isActive, activeDoc?.id, activeDoc?.name, activeDoc?.ready_for_airlock, auditResultsByDoc, auditingDocIds]);
+
   // Auto-fetch relevant Zhihu peer pitfalls once per document (without resetting existing audit results!)
   useEffect(() => {
     setShowOutbound(false);
@@ -390,12 +415,12 @@ export function ZhihuAirlockPage({
         <div className="zhihu-rail-head">
           <div>
             <strong>已脱敏文件</strong>
-            <span>支持 PDF / Word / Excel / PPT / TXT</span>
+            <span>PDF · Word · Excel · PPT · TXT</span>
           </div>
           <button
             type="button"
             className="zhihu-icon-btn"
-            title="刷新文件列表"
+            title="刷新"
             onClick={fetchDocs}
             disabled={loadingDocs}
           >
@@ -405,14 +430,12 @@ export function ZhihuAirlockPage({
 
         <button type="button" className="zhihu-btn-secondary zhihu-rail-upload-btn" onClick={onGoRedact}>
           <Upload size={14} />
-          <span>去上传 / 脱敏新文件</span>
+          <span>上传新文件</span>
         </button>
 
         <div className="zhihu-rail-list">
           {docs.length === 0 && !loadingDocs ? (
-            <div className="zhihu-rail-empty">
-              暂无已脱敏文件。可去「文件脱敏」上传您自己的文件，或一键恢复 5 份默认演示示例。
-            </div>
+            <div className="zhihu-rail-empty">暂无已脱敏文件</div>
           ) : (
             docs.map((doc) => {
               const selected = activeDoc?.id === doc.id;
@@ -429,9 +452,9 @@ export function ZhihuAirlockPage({
                   </div>
                   <div className="zhihu-doc-meta">
                     {doc.ready_for_airlock ? (
-                      <span className="zhihu-meta-ok">已隐藏 {doc.entity_count} 处敏感信息</span>
+                      <span className="zhihu-meta-ok">{doc.entity_count} 处已脱敏</span>
                     ) : (
-                      <span className="zhihu-meta-warn">尚未完成脱敏</span>
+                      <span className="zhihu-meta-warn">未脱敏</span>
                     )}
                   </div>
                 </button>
@@ -482,68 +505,55 @@ export function ZhihuAirlockPage({
           </section>
         ) : (
           <div className="zhihu-stack">
-            {/* 3-step plain-Chinese explanation strip */}
-            <section className="zhihu-flow-strip" aria-label="安全审单流程">
+            {/* Minimal 1-line Airlock Pipeline Bar */}
+            <section className="zhihu-flow-strip is-compact" aria-label="安全审单流程">
               <div className="zhihu-flow-step is-done">
                 <span className="zhihu-flow-num">1</span>
-                <div>
-                  <strong>本地已隐藏 {activeDoc.entity_count} 处敏感信息</strong>
-                  <span>客户名、底价、账号均已替换</span>
-                </div>
+                <strong>本地已隐 {activeDoc.entity_count} 处</strong>
               </div>
-              <ArrowRight size={15} className="zhihu-flow-arrow" />
+              <ArrowRight size={13} className="zhihu-flow-arrow" />
               <div className={`zhihu-flow-step ${auditResult ? "is-done" : "is-current"}`}>
                 <span className="zhihu-flow-num">2</span>
-                <div>
-                  <strong>匿名发给知乎直答审风险</strong>
-                  <span>云端只看到编号，不接触原件</span>
-                </div>
+                <strong>匿名直连知乎直答</strong>
               </div>
-              <ArrowRight size={15} className="zhihu-flow-arrow" />
+              <ArrowRight size={13} className="zhihu-flow-arrow" />
               <div className={`zhihu-flow-step ${auditResult?.restore_result?.ok ? "is-done" : ""}`}>
                 <span className="zhihu-flow-num">3</span>
-                <div>
-                  <strong>本地自动还原真实名称</strong>
-                  <span>审单建议直接可用，0 泄漏</span>
-                </div>
+                <strong>本地无损还原 · 0 泄漏</strong>
               </div>
+              <button
+                type="button"
+                className="zhihu-btn-ghost sm zhihu-flow-cta"
+                onClick={() => runSafePost("question")}
+                title="生成防开盒匿名知乎求助帖"
+              >
+                <Share2 size={13} />
+                <span>生成匿名知乎帖</span>
+              </button>
             </section>
 
-            {/* Section 1: Primary Zhihu Zhida Audit Card */}
-            <section className="zhihu-card">
+            {/* Section 1: Compact Audit Command Bar */}
+            <section className="zhihu-card zhihu-audit-card">
               <div className="zhihu-card-head">
-                <div>
-                  <h2>让知乎直答帮我审这份文件</h2>
-                  <p>
-                    当前文件：<strong>{activeDoc.name}</strong>（已隐藏 {activeDoc.entity_count} 处敏感信息，通道：
-                    {zhihuStatus?.mode === "live" ? "知乎开放平台实时直答" : "演示模式"}）
-                  </p>
+                <div className="zhihu-doc-heading">
+                  <h2>知乎直答审单</h2>
+                  <span className="zhihu-doc-pill">{activeDoc.name}</span>
                 </div>
-                <button
-                  type="button"
-                  className="zhihu-btn-secondary"
-                  onClick={() => runSafePost("question")}
-                  title="把脱敏后的合同转为自然可读的匿名求助帖，发到知乎问真实律师/外贸老手"
-                >
-                  <Share2 size={14} />
-                  <span>生成匿名知乎求助帖</span>
-                </button>
-              </div>
-
-              <div className="zhihu-preset-list">
-                {AUDIT_PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    className={`zhihu-chip-btn ${focus === p.focus ? "is-selected" : ""}`}
-                    onClick={() => {
-                      setFocus(p.focus);
-                      setFocusTouched(true);
-                    }}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+                <div className="zhihu-preset-list">
+                  {AUDIT_PRESETS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className={`zhihu-chip-btn ${focus === p.focus ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setFocus(p.focus);
+                        setFocusTouched(true);
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <textarea
@@ -554,7 +564,7 @@ export function ZhihuAirlockPage({
                   setFocus(e.target.value);
                   setFocusTouched(true);
                 }}
-                placeholder="输入你想让知乎直答重点审查的问题，例如：查付款条款、违约责任、数据合规风险…"
+                placeholder="输入审单重点…"
               />
 
               <div className="zhihu-action-row">
@@ -567,76 +577,35 @@ export function ZhihuAirlockPage({
                   {auditing ? <RefreshCw size={14} className="spin" /> : <Send size={14} />}
                   <span>
                     {auditing
-                      ? `知乎直答深度审单中（已耗时 ${auditElapsed}s · 切页不中断）…`
-                      : "开始安全审单并自动还原"}
+                      ? `审单中（${auditElapsed}s · 切页不中断）…`
+                      : auditResult && !auditResult.tamper_simulated
+                        ? "重新安全审单"
+                        : "开始安全审单"}
                   </span>
                 </button>
                 <button
                   type="button"
                   className="zhihu-btn-secondary"
                   disabled={tamperTesting}
-                  title="毫秒级本地演练：若云端 AI 擅自篡改或编造脱敏编号，青椒本地引擎立即熔断拦截，不消耗外部 API 配额"
+                  title="模拟 AI 篡改编号，演练 Fail-Closed 熔断（不耗配额）"
                   onClick={() => runAudit(true)}
                 >
                   <ShieldAlert size={14} />
-                  <span>{tamperTesting ? "正在演练拦截…" : "测试防错拦截（秒级演练）"}</span>
+                  <span>{tamperTesting ? "演练中…" : "防错熔断演练"}</span>
                 </button>
               </div>
             </section>
 
-            {/* Audit Results: Proof Bar + Clean Full-Width Report with Green Restored Highlights */}
+            {/* Audit Results: Unified Proof Header + Highlighted Report */}
             {auditResult && (
               <>
-                <section className="zhihu-receipt-card">
-                  <div className="zhihu-receipt-row">
-                    <div className="zhihu-receipt-left">
-                      <span className="zhihu-ok-pill">
-                        <CheckCircle2 size={14} />
-                        出境 0 处原文泄漏
-                      </span>
-                      <span className="zhihu-receipt-sub">
-                        已本地保护 <strong>{auditResult.outbound_audit?.protected_count}</strong> 项独立实体（原文共 {activeDoc.entity_count} 处）
-                        {auditResult.restore_result?.ok && (
-                          <>
-                            {" "}
-                            · 报告中已自动还原 <strong>{auditResult.restore_result.replaced_count}</strong> 处真实名称
-                          </>
-                        )}{" "}
-                        ·{" "}
-                        {auditResult.tamper_simulated
-                          ? "本地秒级防错演练"
-                          : auditResult.api_mode === "live"
-                            ? `实时 ${auditResult.model_used}`
-                            : "离线回放"}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="zhihu-btn-secondary sm"
-                      onClick={() => setShowOutbound((v) => !v)}
-                    >
-                      {showOutbound ? <EyeOff size={13} /> : <Eye size={13} />}
-                      <span>{showOutbound ? "收起发给知乎的内容" : "查看发给知乎的内容"}</span>
-                    </button>
-                  </div>
-
-                  {auditResult.notice && (auditResult.api_mode !== "live" || auditResult.tamper_simulated) && (
-                    <div className="zhihu-notice-bar">{auditResult.notice}</div>
-                  )}
-
-                  {showOutbound && (
-                    <pre className="zhihu-outbound-pre">{auditResult.outbound_text || auditResult.outbound_text_preview}</pre>
-                  )}
-                </section>
-
-                {/* Fail-Closed Alert when tamper simulated */}
                 {!auditResult.restore_result?.ok ? (
                   <section className="zhihu-card zhihu-pane-card is-blocked">
                     <div className="zhihu-fail-closed">
                       <div className="zhihu-fail-header-row">
                         <div className="zhihu-fail-title">
                           <ShieldAlert size={18} />
-                          <span>已触发防错拦截：AI 擅自改坏或编造了脱敏编号</span>
+                          <span>Fail-Closed 熔断：检测到异常或篡改编号，已中止还原</span>
                         </div>
                         {activeDoc?.id && tamperResultsByDoc[activeDoc.id] && (
                           <button
@@ -650,7 +619,7 @@ export function ZhihuAirlockPage({
                               })
                             }
                           >
-                            <span>{normalAuditResult ? "退出防错演示 · 返回正常还原报告" : "关闭防错演示"}</span>
+                            <span>{normalAuditResult ? "退出防错演示 · 返回正常还原报告" : "关闭演示"}</span>
                           </button>
                         )}
                       </div>
@@ -661,14 +630,59 @@ export function ZhihuAirlockPage({
                           <code key={tok}>{tok}</code>
                         ))}
                       </div>
-                      <p className="zhihu-fail-note">
-                        为什么这很重要？外贸合同与法律文书里，只要 AI 把编号改错一位，还原后就可能张冠李戴。
-                        青椒采用 <strong>Fail-Closed 严格校验</strong>：一旦发现编号不匹配立刻中止还原，绝不输出残缺错稿。
-                      </p>
                     </div>
                   </section>
                 ) : (
                   <section className="zhihu-card zhihu-report-card">
+                    <div className="zhihu-report-proof-bar">
+                      <div className="zhihu-receipt-left">
+                        <span className="zhihu-ok-pill">
+                          <CheckCircle2 size={13} />
+                          0 泄漏
+                        </span>
+                        <span className="zhihu-receipt-sub">
+                          保护 <strong>{auditResult.outbound_audit?.protected_count}</strong> 项 · 还原{" "}
+                          <strong>{auditResult.restore_result.replaced_count}</strong> 处 ·{" "}
+                          {auditResult.api_mode === "live" ? `实时 ${auditResult.model_used}` : "离线回放"}
+                        </span>
+                      </div>
+                      <div className="zhihu-action-row">
+                        <button
+                          type="button"
+                          className="zhihu-btn-ghost sm"
+                          onClick={() => setShowOutbound((v) => !v)}
+                        >
+                          {showOutbound ? <EyeOff size={13} /> : <Eye size={13} />}
+                          <span>{showOutbound ? "收起出境稿" : "查看出境稿"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="zhihu-btn-secondary sm"
+                          onClick={() =>
+                            handleCopy(
+                              "report",
+                              reportTab === "restored"
+                                ? auditResult.restore_result?.restored_text
+                                : auditResult.redacted_reply
+                            )
+                          }
+                        >
+                          <Copy size={13} />
+                          <span>{copiedKey === "report" ? "已复制" : "复制"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {auditResult.notice && auditResult.api_mode !== "live" && (
+                      <div className="zhihu-notice-bar zhihu-notice-inset">{auditResult.notice}</div>
+                    )}
+
+                    {showOutbound && (
+                      <div className="zhihu-outbound-drawer">
+                        <pre className="zhihu-outbound-pre">{auditResult.outbound_text || auditResult.outbound_text_preview}</pre>
+                      </div>
+                    )}
+
                     <div className="zhihu-report-head">
                       <div className="zhihu-seg-mini">
                         <button
@@ -677,7 +691,7 @@ export function ZhihuAirlockPage({
                           onClick={() => setReportTab("restored")}
                         >
                           <Lock size={13} />
-                          <span>还原后的完整报告（绿色为本地还原真名）</span>
+                          <span>本地还原版（绿标为真名）</span>
                         </button>
                         <button
                           type="button"
@@ -685,25 +699,9 @@ export function ZhihuAirlockPage({
                           onClick={() => setReportTab("redacted")}
                         >
                           <ShieldCheck size={13} />
-                          <span>对比：知乎直答实际返回的匿名版本</span>
+                          <span>知乎直答匿名原稿</span>
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        className="zhihu-btn-secondary sm"
-                        onClick={() =>
-                          handleCopy(
-                            "report",
-                            reportTab === "restored"
-                              ? auditResult.restore_result?.restored_text
-                              : auditResult.redacted_reply
-                          )
-                        }
-                      >
-                        <Copy size={13} />
-                        <span>{copiedKey === "report" ? "已复制" : "复制报告"}</span>
-                      </button>
                     </div>
 
                     <div className="zhihu-markdown zhihu-markdown-full">
@@ -726,22 +724,18 @@ export function ZhihuAirlockPage({
               </>
             )}
 
-            {/* Section 2: Real Zhihu Peer Pitfalls (Unified on the same page!) */}
+            {/* Section 2: Real Zhihu Peer Pitfalls */}
             <section className="zhihu-card">
               <div className="zhihu-card-head">
-                <div>
-                  <h2>知乎同行踩过的真实坑（知乎搜索实时匹配）</h2>
-                  <p>
-                    只提取合同里的通用风险词（绝不带客户名和金额），实时搜知乎一线外贸/法务实务讨论与避坑经验。
-                    你可以试试在下方误输入客户名，看系统如何自动拦截。
-                  </p>
+                <div className="zhihu-doc-heading">
+                  <h2>知乎同行避坑实录</h2>
+                  {pitfallResult?.outbound_audit?.passed && (
+                    <span className="zhihu-ok-pill">
+                      <CheckCircle2 size={12} />
+                      检索词 0 泄漏
+                    </span>
+                  )}
                 </div>
-                {pitfallResult?.outbound_audit?.passed && (
-                  <span className="zhihu-ok-pill">
-                    <CheckCircle2 size={13} />
-                    检索词 0 隐私泄漏
-                  </span>
-                )}
               </div>
 
               <div className="zhihu-search-bar">
@@ -750,7 +744,7 @@ export function ZhihuAirlockPage({
                   value={customQuery}
                   onChange={(e) => setCustomQuery(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && runPitfalls()}
-                  placeholder="可选：输入想查的通用风险词（例如：信用证软条款、GDPR 合规；若输入原合同客户名会自动拦截）"
+                  placeholder="搜通用风险词（如 信用证软条款；输入客户名将触发 422 拦截）"
                 />
                 <button
                   type="button"
@@ -759,7 +753,7 @@ export function ZhihuAirlockPage({
                   onClick={() => runPitfalls()}
                 >
                   <Search size={14} />
-                  <span>{searchingPitfalls ? "搜索中…" : "搜索知乎经验"}</span>
+                  <span>{searchingPitfalls ? "搜索中…" : "搜索"}</span>
                 </button>
               </div>
 
