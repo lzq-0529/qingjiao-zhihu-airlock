@@ -140,18 +140,34 @@ def zhihu_oauth_callback(
     authorization_code: str | None = Query(default=None),
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    error_description: str | None = Query(default=None),
     format: str | None = Query(default=None),
 ):
+    accept_hdr = (request.headers.get("accept") or "").lower()
+    wants_json = format == "json" or "application/json" in accept_hdr
+    wants_html = (not wants_json) and "text/html" in accept_hdr
     auth_code = (authorization_code or code or "").strip()
-    if not auth_code:
-        raise HTTPException(status_code=422, detail="缺少知乎 OAuth 授权码（authorization_code / code）")
+    if error or not auth_code:
+        reason = (
+            error_description
+            or ("您已取消知乎账号授权，可直接免登录继续体验全部功能" if error == "access_denied" else None)
+            or "缺少知乎 OAuth 授权码（authorization_code / code）"
+        )
+        if not wants_html:
+            raise HTTPException(status_code=422, detail=reason)
+        resp_err = RedirectResponse(
+            url=f"/chat?zhihu_oauth=error&reason={quote(str(reason))}",
+            status_code=302,
+        )
+        resp_err.delete_cookie(_OAUTH_STATE_COOKIE, path="/")
+        return resp_err
     oauth_cfg = get_oauth_config()
     if not oauth_cfg.configured:
         return {"ok": False, "detail": "收到知乎 OAuth 授权码，但服务端未配置 app_id/app_key。"}
 
-    wants_json = format == "json" or "application/json" in (request.headers.get("accept") or "").lower()
     expected_state = (request.cookies.get(_OAUTH_STATE_COOKIE) or "").strip()
-    if expected_state and state and not secrets.compare_digest(expected_state, state.strip()):
+    if expected_state and (not state or not secrets.compare_digest(expected_state, state.strip())):
         if wants_json:
             raise HTTPException(status_code=400, detail="知乎 OAuth state 校验不匹配，请重新发起授权。")
         resp_err = RedirectResponse(

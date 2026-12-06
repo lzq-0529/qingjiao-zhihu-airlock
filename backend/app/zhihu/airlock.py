@@ -38,7 +38,7 @@ _RISK_CATALOG: list[dict[str, Any]] = [
         "id": "lc_soft_clause",
         "tag": "信用证软条款 / OA 账期风险",
         "triggers": ("信用证", "L/C", "OA ", "OA90", "Inspection Certificate", "检验放行", "远期"),
-        "query": "外贸 信用证 软条款 买家签发检验证书 OA账期 避坑",
+        "query": "信用证 软条款",
         "replay_items": [
             {
                 "title": "外贸老手总结：信用证（L/C）最坑的 6 类软条款，遇到买方个人签字检验证书千万别接",
@@ -64,7 +64,7 @@ _RISK_CATALOG: list[dict[str, Any]] = [
         "id": "gdpr_crossborder",
         "tag": "欧盟 GDPR / 数据出境合规",
         "triggers": ("GDPR", "数据出境", "定位", "MAC", "欧盟终端", "消费者手机号", "隐私"),
-        "query": "智能硬件 出海 欧盟 GDPR 数据回传 境内服务器 合规 罚款",
+        "query": "出海 GDPR 数据出境",
         "replay_items": [
             {
                 "title": "智能硬件出海欧洲必看：设备日志直接回传国内服务器，触发 GDPR 4% 营业额罚款怎么破？",
@@ -81,7 +81,7 @@ _RISK_CATALOG: list[dict[str, Any]] = [
         "id": "oem_ip_mold",
         "tag": "OEM 模具费与知识产权归属",
         "triggers": ("模具", "固件源码", "专利", "OEM", "独占所有", "tooling"),
-        "query": "外贸 OEM 工厂 模具归属 垫付模具费 知识产权 合同陷阱",
+        "query": "外贸 模具 知识产权",
         "replay_items": [
             {
                 "title": "深圳制造厂血泪教训：给海外大客户垫付模具费还签了“全量 IP 归买方”，最后被一脚踢开",
@@ -98,7 +98,7 @@ _RISK_CATALOG: list[dict[str, Any]] = [
         "id": "dp_bec_fraud",
         "tag": "D/P 拒付与收款账户变更诈骗（BEC）",
         "triggers": ("D/P", "chargeback", "refund", "new UK", "treasury account", "Prop 65", "IBAN"),
-        "query": "外贸 临时改 D/P 付款 客户邮件变更银行账号 BEC诈骗 避坑",
+        "query": "外贸 邮件诈骗 银行账号",
         "replay_items": [
             {
                 "title": "外贸防骗铁律：邮件里突然要求改 D/P 托收或退款到第三国新 IBAN，99% 是商业邮件诈骗（BEC）",
@@ -124,7 +124,7 @@ _RISK_CATALOG: list[dict[str, Any]] = [
         "id": "legal_dispute",
         "tag": "技术合同拖欠款与管辖证据链",
         "triggers": ("起诉状", "法定代表人", "管辖", "诉讼请求", "仲裁", "违约", "咨询协议", "民初"),
-        "query": "技术服务合同 拖欠尾款 验收证据 起诉状 管辖权 避坑",
+        "query": "合同 拖欠尾款 诉讼证据",
         "replay_items": [
             {
                 "title": "甲方以“内部审批没走完”为由拖欠技术服务尾款，起诉前必须补齐哪 4 份核心证据？",
@@ -175,7 +175,7 @@ def extract_document_airlock_data(doc: Document) -> tuple[str, RedactionMap, dic
     """Extract redacted text, production RedactionMap, and active token->original dict from a Document."""
     redacted_text = (doc.redacted_text or "").strip()
     if not redacted_text:
-        raise ValueError("该文档尚未完成本地脱敏，请先在「数据脱敏」工作台完成脱敏后再进入隐私气闸。")
+        raise ValueError("该文档尚未完成本地脱敏，请先在「文件脱敏」工作台完成脱敏后再进入隐私气闸。")
 
     raw_map: dict[str, Any] = {}
     if doc.redaction_map and doc.redaction_map.payload_json:

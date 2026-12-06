@@ -178,7 +178,7 @@ class UserRedactionPreference(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     default_entity_types_json: Mapped[str] = mapped_column(Text, default="[]")
     default_extra_rule_ids_json: Mapped[str] = mapped_column(Text, default="[]")
-    enable_raner: Mapped[bool] = mapped_column(Boolean, default=True)
+    enable_raner: Mapped[bool] = mapped_column(Boolean, default=False)
     enable_ocr: Mapped[bool] = mapped_column(Boolean, default=True)
     seal_region_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     signature_region_enabled: Mapped[bool] = mapped_column(Boolean, default=True)

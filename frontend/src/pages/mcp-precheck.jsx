@@ -302,7 +302,11 @@ export function McpPrecheckPage() {
                     <>
                       <AlertTriangle size={16} />
                       <strong>
-                        发现 {result.total_findings} 处敏感隐私风险，已自动去敏（复核 0 处原文残留）
+                        发现 {result.total_findings} 处敏感隐私风险，已自动去敏（
+                        {result.zero_leak_verified
+                          ? `复核 ${result.leaked_count ?? 0} 处原文残留`
+                          : `仍有 ${result.leaked_count ?? 0} 处原文残留待复核`}
+                        ）
                       </strong>
                     </>
                   )}

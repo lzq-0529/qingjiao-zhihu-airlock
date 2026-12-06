@@ -53,19 +53,9 @@ export function trackEvent(name) {
   flush();
 }
 
-function sendFirstParty(payload) {
-  if (typeof window === "undefined") return;
-  try {
-    const body = JSON.stringify({ s: "app", h: window.location.host, ...payload });
-    const url = `${API_BASE}/api/track`;
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }));
-    } else {
-      fetch(url, { method: "POST", body, keepalive: true, credentials: "include" }).catch(() => {});
-    }
-  } catch {
-    // Counting must never break the workbench.
-  }
+function sendFirstParty(_payload) {
+  // First-party telemetry is disabled in the open-source Zhihu Hackathon edition.
+  return;
 }
 
 export function installVisibility(config) {

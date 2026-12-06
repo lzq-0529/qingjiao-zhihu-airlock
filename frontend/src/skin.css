@@ -2929,8 +2929,154 @@ textarea.mcp-textarea {
     display: flex !important;
     flex-direction: column !important;
     height: auto !important;
+    min-height: 100vh !important;
     min-width: 0 !important;
     width: 100% !important;
     max-width: 100vw !important;
+    overflow-x: hidden !important;
   }
+
+  .topbar {
+    flex-wrap: wrap !important;
+    padding: 10px 12px !important;
+    gap: 8px !important;
+    height: auto !important;
+  }
+
+  .document-meta,
+  .toolbar,
+  .top-export {
+    width: 100% !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+
+  .top-restore,
+  .workspace-resizer,
+  .workspace-splitter {
+    display: none !important;
+  }
+
+  .step-bar,
+  .workflow-steps,
+  .steps {
+    display: none !important;
+  }
+
+  .workspace {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 8px !important;
+    gap: 10px !important;
+  }
+
+  .workspace > .workspace-main,
+  .workspace-main {
+    order: -1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    flex: none !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    min-height: 500px !important;
+    height: 66vh !important;
+    border-radius: 12px !important;
+    overflow: hidden !important;
+  }
+
+  .workspace-main .editor-grid,
+  .workspace-main .editor-panel,
+  .workspace-main .doc-pane {
+    height: 100% !important;
+    min-height: 480px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .workspace-main .pane-head,
+  .workspace-main .pane-head-main {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+
+  .workspace > .workspace-side-left,
+  .workspace-side-left,
+  .workspace > .workspace-side-right,
+  .workspace-side-right {
+    flex: none !important;
+    flex-basis: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: 300px !important;
+    overflow-y: auto !important;
+    border-radius: 12px !important;
+  }
+
+  .preview-toolbar,
+  .preview-tabs {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    padding: 8px 10px !important;
+  }
+
+  .personal-settings,
+  .personal-settings-page,
+  .personal-settings-shell {
+    padding: 12px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .personal-settings-card-head,
+  .personal-dictionary-toolbar,
+  .personal-settings-hero {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 8px !important;
+  }
+
+  .personal-settings-card-head > div,
+  .personal-settings-card-head-actions {
+    width: 100% !important;
+    min-width: 0 !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 8px !important;
+  }
+
+  .personal-settings-card-head h2,
+  .personal-settings-card-head h3,
+  .personal-settings-card-head p {
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+    width: 100% !important;
+  }
+}
+
+/* Primary accent styling for "发给知乎直答" CTA in workbench topbar */
+.topbar .btn.btn-ai {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  border-color: var(--primary-border);
+  font-weight: 600;
+}
+
+.topbar .btn.btn-ai:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+/* Give whitelist/blacklist modal inputs enough width on desktop */
+.personal-batch-row {
+  grid-template-columns: minmax(220px, 1.4fr) minmax(130px, 0.8fr) minmax(170px, 1fr) auto;
 }

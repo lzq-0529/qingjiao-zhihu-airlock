@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from ..domain.field_registry import SELECTABLE_ENTITY_TYPES
+from ..domain.lexicon import LocalLexicon, bind_lexicon, reset_lexicon
 from ..domain.models import EntityItem, RedactionMap, RegionItem
 from ..domain.redaction_mode import render_text
 from ..domain.restorer import PLACEHOLDER_PATTERN, restoration_status, restore_text
@@ -61,18 +62,31 @@ _EN_PERSON_STOPWORDS = {
     "bank account", "united kingdom", "united states", "hong kong", "new york", "san francisco",
     "los angeles", "cross border", "pacific crest", "home goods", "nordlicht robotics",
     "shenzhen shenwan", "guangzhou lingnan", "governing law", "buyer signature", "supplier signature",
+    "sales team", "support team", "customer service", "account manager", "project manager",
+    "legal team", "finance team", "operations team", "compliance team",
 }
 _CN_NAME_CTX_RE = re.compile(
-    r"(?:(?:卖方对接人|买方对接人|甲方对接人|乙方对接人|采购对接人|我方经办人|经办人|对接人|联系人|同事|签字|法定代表人|项目负责人)(?:[：:|][ \t]*|\r?\n\t)|(?:我同事|同事)[ \t]*|管辖[。.]\s*)([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:|1联电手邮]|$)"
+    r"(?:"
+    r"(?:卖方对接人|买方对接人|甲方对接人|乙方对接人|采购对接人|我方经办人|经办人|对接人|联系人|项目负责人|负责人|法定代表人|授权代表|签字)(?:[：:|][ \t]*|\r?\n\t)"
+    r"|(?:我同事|同事|联系|经办|负责人|经理|总监)[ \t]*"
+    r"|(?<!法定)代表(?!人|签|方|处|团|会|性|权|作|着|了|的|是)[ \t]*"
+    r"|管辖[。.]\s*"
+    r")([\u4e00-\u9fff]{2,3})(?=[（(\s，,。：:|0-9联电手邮协负签跟办处核发]|$)"
 )
 _CN_ORG_PREFIX_STRIP_RE = re.compile(
     r"^(?:须实时回传至|模具开发费由|我们|我司|贵司|对方|卖方|买方|甲方|乙方|由|给|至|向|与|及|把)[：:（(\s]*(.+)$"
+)
+_COURT_PREFIX_STRIP_RE = re.compile(
+    r"^.*?(?:提交|诉至|起诉至|报请|均由|并由|交由|归由|由|向|至|归)(.+)$"
 )
 _CN_PERSON_STOPWORDS = {
     "卖方", "买方", "甲方", "乙方", "项目总监", "采购总监", "授权代表", "委托代理",
     "联系电话", "联系邮箱", "与账户", "手机", "手机号", "身份证", "身份证号",
     "邮箱", "地址", "信息", "主体", "名称", "签字", "盖章", "日期", "协议", "合同",
-    "代表", "总监", "经理", "律师", "账户", "账号", "电话", "部门", "公司",
+    "代表", "代表人", "总监", "经理", "律师", "账户", "账号", "电话", "部门", "公司",
+    "协助", "跟进", "负责", "双方", "条款", "我们", "贵司", "我司", "对方", "客户",
+    "人员", "员工", "处理", "确认", "联系", "方式", "文件", "银行", "金额", "项目",
+    "采购", "授权", "委托", "签单", "方式", "详情", "如下", "本人",
 }
 _CN_LAWYER_RE = re.compile(r"(?:委托代理人|代理人|主办律师|法务)\s*([\u4e00-\u9fff]{2,3})(?=律师)")
 _CN_PAREN_AFTER_EN_NAME_RE = re.compile(r"[A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20}\s*[（(]([\u4e00-\u9fff]{2,4})[）)]")
@@ -251,7 +265,12 @@ def merge_crossborder_entities(text: str, existing_items: list[EntityItem]) -> l
     for m in _CN_BANK_BRANCH_RE.finditer(norm_text):
         _add(m.start(1), m.end(1), "ORGANIZATION", "crossborder_cn_bank_branch", allow_expand_contained=True)
     for m in _COURT_ORG_RE.finditer(norm_text):
-        _add(m.start(1), m.end(1), "ORGANIZATION", "crossborder_court_org", allow_expand_contained=True)
+        c_start, c_end = m.start(1), m.end(1)
+        c_val = m.group(1)
+        stripped = _COURT_PREFIX_STRIP_RE.match(c_val)
+        if stripped and len(stripped.group(1)) >= 4:
+            c_start += c_val.rfind(stripped.group(1))
+        _add(c_start, c_end, "ORGANIZATION", "crossborder_court_org", allow_expand_contained=True)
     for m in _IBAN_RE.finditer(norm_text):
         val = m.group(1).strip()
         if _valid_iban(val):
@@ -334,42 +353,68 @@ def supplement_crossborder_entities(text: str, existing_items: list[EntityItem])
     return [e for e in merged if id(e) not in existing_ids]
 
 
+class _EphemeralLexicon(LocalLexicon):
+    """Per-request pure in-memory lexicon so public /mcp never writes caller secrets to disk."""
+
+
 def detect_all_text_entities(text: str, *, source_file: str = "draft.txt") -> tuple[str, RedactionMap]:
-    """Run QingJiao full selectable entity detection + cross-border ISO rules."""
+    """Run QingJiao full selectable entity detection + cross-border ISO rules in a stateless in-memory lexicon."""
     all_types = list(SELECTABLE_ENTITY_TYPES)
+    lex_tok = bind_lexicon(_EphemeralLexicon(path=Path(":memory:")))
     try:
-        redacted = engine.redact_text_payload(
-            {
-                "text": text,
-                "source_file": source_file,
-                "enable_raner": False,
-                "entity_types": all_types,
-                "mode": "placeholder",
-            }
-        )
-    except Exception:
-        redacted = engine.redact_text_payload(
-            {
-                "text": text,
-                "source_file": source_file,
-                "enable_raner": False,
-                "entity_types": all_types,
-            }
-        )
-    base_map = RedactionMap.from_dict(redacted["redaction_map"])
-    merged = merge_crossborder_entities(text, list(base_map.items))
-    if len(merged) != len(base_map.items) or any(a is not b for a, b in zip(merged, base_map.items)):
-        redacted_text, final_map = redact_text_with_items(
-            text,
-            merged,
-            source_file=source_file,
-            merge_contract_fields=False,
-            entity_types=all_types,
-            pure_model=False,
-        )
+        try:
+            redacted = engine.redact_text_payload(
+                {
+                    "text": text,
+                    "source_file": source_file,
+                    "enable_raner": False,
+                    "entity_types": all_types,
+                    "mode": "placeholder",
+                }
+            )
+        except Exception:
+            redacted = engine.redact_text_payload(
+                {
+                    "text": text,
+                    "source_file": source_file,
+                    "enable_raner": False,
+                    "entity_types": all_types,
+                }
+            )
+        base_map = RedactionMap.from_dict(redacted["redaction_map"])
+        merged = merge_crossborder_entities(text, list(base_map.items))
+        fresh_tok = bind_lexicon(_EphemeralLexicon(path=Path(":memory:")))
+        try:
+            clean_items = [
+                EntityItem(
+                    id=item.id,
+                    original_text=item.original_text,
+                    redacted_text="",
+                    entity_type=item.entity_type,
+                    source=item.source,
+                    confidence=item.confidence,
+                    start=item.start,
+                    end=item.end,
+                    rule_id=item.rule_id,
+                    field_name=item.field_name,
+                    custom_type_id=item.custom_type_id,
+                )
+                for item in merged
+            ]
+            redacted_text, final_map = redact_text_with_items(
+                text,
+                clean_items,
+                source_file=source_file,
+                merge_contract_fields=False,
+                entity_types=all_types,
+                pure_model=False,
+            )
+        finally:
+            reset_lexicon(fresh_tok)
         final_map.redaction_mode = "placeholder"
         return render_text(text, final_map.items, "placeholder"), final_map
-    return str(redacted["redacted_text"]), base_map
+    finally:
+        reset_lexicon(lex_tok)
 
 
 def run_prepublish_check(
@@ -529,72 +574,76 @@ def _run_mcp_redact_document(args: dict[str, Any]) -> dict[str, Any]:
     all_types = list(SELECTABLE_ENTITY_TYPES)
 
     if lower.endswith(".pdf"):
-        with tempfile.TemporaryDirectory() as tmp:
-            in_path = Path(tmp) / "input.pdf"
-            out_path = Path(tmp) / "redacted.pdf"
-            in_path.write_bytes(raw_bytes)
-            pdf_res = engine.redact_pdf_payload(
-                {
-                    "filename": filename,
-                    "file_base64": file_b64,
-                    "enable_raner": False,
-                    "enable_ocr": False,
-                    "entity_types": all_types,
-                    "redaction_mode": "placeholder",
-                    "_defer_export": True,
-                }
-            )
-            source_text = str(pdf_res["source_text"])
-            base_map = RedactionMap.from_dict(pdf_res["redaction_map"])
-            merged = merge_crossborder_entities(source_text, list(base_map.items))
-            if len(merged) != len(base_map.items) or any(a is not b for a, b in zip(merged, base_map.items)):
-                _, final_map = redact_text_with_items(
-                    source_text, merged, source_file=filename, merge_contract_fields=False, entity_types=all_types, pure_model=False
+        lex_tok = bind_lexicon(_EphemeralLexicon(path=Path(":memory:")))
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                in_path = Path(tmp) / "input.pdf"
+                out_path = Path(tmp) / "redacted.pdf"
+                in_path.write_bytes(raw_bytes)
+                pdf_res = engine.redact_pdf_payload(
+                    {
+                        "filename": filename,
+                        "file_base64": file_b64,
+                        "enable_raner": False,
+                        "enable_ocr": False,
+                        "entity_types": all_types,
+                        "redaction_mode": "placeholder",
+                        "_defer_export": True,
+                    }
                 )
-            else:
-                final_map = base_map
-            final_map.redaction_mode = "placeholder"
+                source_text = str(pdf_res["source_text"])
+                base_map = RedactionMap.from_dict(pdf_res["redaction_map"])
+                merged = merge_crossborder_entities(source_text, list(base_map.items))
+                if len(merged) != len(base_map.items) or any(a is not b for a, b in zip(merged, base_map.items)):
+                    _, final_map = redact_text_with_items(
+                        source_text, merged, source_file=filename, merge_contract_fields=False, entity_types=all_types, pure_model=False
+                    )
+                else:
+                    final_map = base_map
+                final_map.redaction_mode = "placeholder"
 
-            region_res = detect_seal_regions(
-                in_path,
-                include_seals=bool(args.get("include_seals", True)),
-                include_signatures=bool(args.get("include_signatures", True)),
-                include_qrcodes=bool(args.get("include_qrcodes", True)),
-                include_logos=bool(args.get("include_logos", True)),
-            )
-            final_map.regions = [
-                RegionItem(
-                    id=str(r["id"]),
-                    page=int(r["page"]),
-                    bbox=tuple(float(v) for v in r["bbox"]),  # type: ignore[arg-type]
-                    entity_type=str(r.get("entity_type") or "SEAL"),
-                    source=str(r.get("source") or "seal-detector"),
-                    confidence=float(r.get("confidence") or 0.9),
-                    confirmed=bool(r.get("confirmed", True)),
-                    redaction_disabled=bool(r.get("redaction_disabled", False)),
-                    action=str(r.get("action") or "black_box"),
-                    recognized_text=str(r.get("recognized_text") or ""),
-                    model_version=r.get("model_version"),
-                    page_width=r.get("page_width"),
-                    page_height=r.get("page_height"),
-                    coordinate_space=str(r.get("coordinate_space") or "normalized"),
+                region_res = detect_seal_regions(
+                    in_path,
+                    include_seals=bool(args.get("include_seals", True)),
+                    include_signatures=bool(args.get("include_signatures", True)),
+                    include_qrcodes=bool(args.get("include_qrcodes", True)),
+                    include_logos=bool(args.get("include_logos", True)),
                 )
-                for r in region_res.get("regions", [])
-            ]
-            export_redacted_pdf(in_path, out_path, final_map, source_text=source_text, mode="placeholder")
-            redacted_b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
-            redacted_text = render_text(source_text, final_map.items, "placeholder")
-            return {
-                "filename": f"{Path(filename).stem}_已脱敏.pdf",
-                "entity_count": len(final_map.items),
-                "region_count": len(final_map.regions),
-                "regions_detected": [
-                    {"label": r.recognized_text, "page": r.page, "confidence": r.confidence}
-                    for r in final_map.regions
-                ],
-                "redacted_text_preview": redacted_text[:800],
-                "redacted_file_base64": redacted_b64,
-            }
+                final_map.regions = [
+                    RegionItem(
+                        id=str(r["id"]),
+                        page=int(r["page"]),
+                        bbox=tuple(float(v) for v in r["bbox"]),  # type: ignore[arg-type]
+                        entity_type=str(r.get("entity_type") or "SEAL"),
+                        source=str(r.get("source") or "seal-detector"),
+                        confidence=float(r.get("confidence") or 0.9),
+                        confirmed=bool(r.get("confirmed", True)),
+                        redaction_disabled=bool(r.get("redaction_disabled", False)),
+                        action=str(r.get("action") or "black_box"),
+                        recognized_text=str(r.get("recognized_text") or ""),
+                        model_version=r.get("model_version"),
+                        page_width=r.get("page_width"),
+                        page_height=r.get("page_height"),
+                        coordinate_space=str(r.get("coordinate_space") or "normalized"),
+                    )
+                    for r in region_res.get("regions", [])
+                ]
+                export_redacted_pdf(in_path, out_path, final_map, source_text=source_text, mode="placeholder")
+                redacted_b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
+                redacted_text = render_text(source_text, final_map.items, "placeholder")
+                return {
+                    "filename": f"{Path(filename).stem}_已脱敏.pdf",
+                    "entity_count": len(final_map.items),
+                    "region_count": len(final_map.regions),
+                    "regions_detected": [
+                        {"label": r.recognized_text, "page": r.page, "confidence": r.confidence}
+                        for r in final_map.regions
+                    ],
+                    "redacted_text_preview": redacted_text[:800],
+                    "redacted_file_base64": redacted_b64,
+                }
+        finally:
+            reset_lexicon(lex_tok)
 
     text = raw_bytes.decode("utf-8", errors="replace")
     checked = run_prepublish_check(text, style="placeholder")

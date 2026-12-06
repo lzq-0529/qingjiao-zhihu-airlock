@@ -595,14 +595,19 @@ export function ZhihuAirlockPage({
                         出境 0 处原文泄漏
                       </span>
                       <span className="zhihu-receipt-sub">
-                        已本地保护 <strong>{auditResult.outbound_audit?.protected_count}</strong> 处敏感信息
+                        已本地保护 <strong>{auditResult.outbound_audit?.protected_count}</strong> 项独立实体（原文共 {activeDoc.entity_count} 处）
                         {auditResult.restore_result?.ok && (
                           <>
                             {" "}
                             · 报告中已自动还原 <strong>{auditResult.restore_result.replaced_count}</strong> 处真实名称
                           </>
                         )}{" "}
-                        · {auditResult.api_mode === "live" ? `实时 ${auditResult.model_used}` : "离线回放"}
+                        ·{" "}
+                        {auditResult.tamper_simulated
+                          ? "本地秒级防错演练"
+                          : auditResult.api_mode === "live"
+                            ? `实时 ${auditResult.model_used}`
+                            : "离线回放"}
                       </span>
                     </div>
                     <button
@@ -727,7 +732,7 @@ export function ZhihuAirlockPage({
                 <div>
                   <h2>知乎同行踩过的真实坑（知乎搜索实时匹配）</h2>
                   <p>
-                    只提取合同里的通用风险词（绝不带客户名和金额），实时搜知乎高赞外贸/法务实务回答。
+                    只提取合同里的通用风险词（绝不带客户名和金额），实时搜知乎一线外贸/法务实务讨论与避坑经验。
                     你可以试试在下方误输入客户名，看系统如何自动拦截。
                   </p>
                 </div>
@@ -771,7 +776,9 @@ export function ZhihuAirlockPage({
                     <article key={`${item.title}-${idx}`} className="zhihu-pitfall-card-flat">
                       <div className="zhihu-pitfall-top">
                         <span className="zhihu-risk-tag">{item.risk_tag}</span>
-                        <span className="zhihu-vote-tag">▲ {item.vote_up_count || 0} 赞同</span>
+                        <span className="zhihu-vote-tag">
+                          {(item.vote_up_count || 0) > 0 ? `▲ ${item.vote_up_count} 赞同` : "知乎实务回答"}
+                        </span>
                       </div>
                       <h3>{item.title}</h3>
                       <div className="zhihu-author-line">

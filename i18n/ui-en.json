@@ -2642,5 +2642,11 @@
   "脱敏{0} {1} 格": "Redact {0} ({1:cell|cells})",
   "跳过": "Skip",
   "连同首行表头一起脱敏（共 {0} 格）": "Redact including header row ({0:cell|cells})",
-  "默认跳过": "Skipped"
+  "默认跳过": "Skipped",
+  "例如：海鸥九号（逗号分隔）": "e.g., Project Seagull (comma-separated)",
+  "例如：中华人民共和国（逗号分隔）": "e.g., Public Entity (comma-separated)",
+  "备注（如：保密代号）": "Note (e.g., confidential code)",
+  "备注（如：公开主体）": "Note (e.g., public entity)",
+  "删除文件 {0}": "Delete file {0}",
+  "删除该文件": "Delete this file"
 }

@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -453,6 +454,93 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
         std_out = std.json()["redacted_text"]
         for secret in ("Nordlicht Robotics GmbH", "DE298471653", "DE89 3704 0044 0532 0130 00", "COBADEFFXXX", "42.50"):
             self.assertNotIn(secret, std_out, f"Standard upload missed crossborder secret: {secret}")
+
+    def test_redteam_v2_ernie_fallback_mcp_ephemeral_lexicon_oauth_csrf_and_cn_names(self) -> None:
+        guest = self.client.post("/api/auth/guest")
+        self.assertEqual(guest.status_code, 200, guest.text)
+
+        # Red-team Bomb #1: enable_raner=True without local ERNIE weights MUST NOT 400 or leak server path!
+        with patch("app.recognition.ner.pipeline.ner_model_available", return_value=False):
+            raner_res = self.client.post(
+                "/api/redact-text",
+                json={
+                    "text": "买方 Nordlicht Robotics GmbH 联系王明 13912345678，逾期违约由慕尼黑地方法院排他管辖，IBAN DE89 3704 0044 0532 0130 00",
+                    "enable_raner": True,
+                },
+            )
+        self.assertEqual(raner_res.status_code, 200, raner_res.text)
+        out_text = raner_res.json()["redacted_text"]
+        self.assertNotIn("Nordlicht Robotics GmbH", out_text)
+        self.assertNotIn("王明", out_text)
+        self.assertNotIn("13912345678", out_text)
+        self.assertNotIn("慕尼黑地方法院", out_text)
+        self.assertIn("逾期违约由", out_text)  # Court regex must NOT swallow clause prefix!
+
+        # Red-team P1-A: Public /mcp MUST be stateless (ephemeral memory lexicon starting at _0001)
+        mcp_call = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "redact_for_publish",
+                    "arguments": {
+                        "text": "To: Sales Team, 卖方深圳极光智造有限公司代表王明，我同事李华协助跟进，电话 13912345678。",
+                        "style": "placeholder",
+                    },
+                },
+            },
+        )
+        self.assertEqual(mcp_call.status_code, 200, mcp_call.text)
+        mcp_data = mcp_call.json()["result"]["structuredContent"]
+        self.assertIn("Sales Team", mcp_data["safe_text"])
+        self.assertNotIn("王明", mcp_data["safe_text"])
+        self.assertNotIn("李华", mcp_data["safe_text"])
+        self.assertIn("{{机构_0001}}", mcp_data["safe_text"])
+        self.assertIn("{{电话_0001}}", mcp_data["safe_text"])
+
+        # Second caller with completely different company MUST ALSO start cleanly at {{机构_0001}} (zero cross-tenant bleed)
+        mcp_call_2 = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "tools/call",
+                "params": {
+                    "name": "redact_for_publish",
+                    "arguments": {"text": "买方上海星辰贸易有限公司电话 13800001111。", "style": "placeholder"},
+                },
+            },
+        )
+        self.assertEqual(mcp_call_2.status_code, 200, mcp_call_2.text)
+        mcp_data_2 = mcp_call_2.json()["result"]["structuredContent"]
+        self.assertIn("{{机构_0001}}", mcp_data_2["safe_text"])
+        self.assertIn("{{电话_0001}}", mcp_data_2["safe_text"])
+
+        # Red-team P1-C: OAuth denied / missing code redirects gracefully in browser & strict CSRF blocks missing state
+        denied = self.client.get(
+            "/api/zhihu/oauth/callback?error=access_denied",
+            headers={"Accept": "text/html"},
+            follow_redirects=False,
+        )
+        self.assertEqual(denied.status_code, 302)
+        self.assertIn("zhihu_oauth=error", denied.headers["location"])
+
+        self.client.cookies.set("zhihu_oauth_state", "expected-secret-state")
+        with patch.dict(
+            os.environ,
+            {
+                "ZHIHU_OAUTH_APP_ID": "demo_app_id",
+                "ZHIHU_OAUTH_APP_KEY": "demo_app_key",
+                "ZHIHU_OAUTH_REDIRECT_URI": "https://hackathon.qingjiaolab.com/api/zhihu/oauth/callback",
+            },
+        ):
+            missing_state = self.client.get(
+                "/api/zhihu/oauth/callback?code=fake-code",
+                headers={"Accept": "application/json"},
+            )
+            self.assertEqual(missing_state.status_code, 400, missing_state.text)
 
 
 if __name__ == "__main__":

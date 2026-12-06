@@ -255,7 +255,7 @@ def create_app(extra_routers: Sequence[APIRouter] = ()) -> FastAPI:
                 name="onlyoffice-preview",
             )
 
-        @app.get("/{full_path:path}")
+        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"])
         def spa(full_path: str, request: Request):
             if full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="Not found")

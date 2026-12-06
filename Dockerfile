@@ -2,6 +2,7 @@ FROM node:20-slim AS frontend-build
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci
+COPY i18n /src/i18n
 COPY frontend ./
 RUN npm run build
 

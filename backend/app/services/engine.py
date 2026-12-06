@@ -128,6 +128,11 @@ def _boolean_of(payload: dict[str, Any], key: str) -> bool:
         return False
     if not isinstance(value, bool):
         raise ValueError(f"{key} 必须为布尔值")
+    if key == "enable_raner" and value:
+        from ..recognition.ner.pipeline import ner_model_available
+
+        if not ner_model_available():
+            return False
     return value
 
 

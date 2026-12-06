@@ -169,8 +169,8 @@ export function SidebarFileList({
         <button
           type="button"
           className="file-item-remove"
-          aria-label={`移出工作台 ${doc.name}`}
-          title="移出工作台，保留原文件"
+          aria-label={`删除文件 ${doc.name}`}
+          title="删除该文件"
           onClick={(event) => onRemove(event, doc)}
         >
           <X size={13} />

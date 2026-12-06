@@ -673,8 +673,8 @@ export function RedactionDictionaryCard({
                         onPaste={(event) => handlePasteIntoRow(event, row)}
                         placeholder={
                           isBlacklist
-                            ? "例如：海鸥九号；多条用逗号分隔"
-                            : "例如：中华人民共和国；多条用逗号分隔"
+                            ? "例如：海鸥九号（逗号分隔）"
+                            : "例如：中华人民共和国（逗号分隔）"
                         }
                       />
                       <div className="personal-blacklist-type-field">
@@ -709,8 +709,8 @@ export function RedactionDictionaryCard({
                         maxLength={255}
                         placeholder={
                           isBlacklist
-                            ? "原因或适用范围，如：保密代号"
-                            : "跳过原因或范围，如：公开主体"
+                            ? "备注（如：保密代号）"
+                            : "备注（如：公开主体）"
                         }
                       />
                       {draftRows.length > 1 && (

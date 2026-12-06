@@ -449,8 +449,33 @@ def configured_ner_backend() -> str:
     return "raner"
 
 
+def ner_model_available(backend: str | None = None) -> bool:
+    """Return True only when the configured local NER model weights & runtime are actually present."""
+    import importlib.util
+
+    chosen = backend or configured_ner_backend()
+    if chosen in ("ernie", "ernie-raw"):
+        from .ernie_ner import model_dir
+
+        path = model_dir()
+        if not ((path / "config.json").is_file() or (path / "span.json").is_file()):
+            return False
+        return (
+            importlib.util.find_spec("torch") is not None
+            and importlib.util.find_spec("transformers") is not None
+        )
+    if chosen == "gliner":
+        local = _gliner_cache_dir() / "gliner2.5-multi-v1"
+        return (
+            (local / "config.json").is_file()
+            and (local / "model.safetensors").is_file()
+            and importlib.util.find_spec("torch") is not None
+        )
+    return importlib.util.find_spec("modelscope") is not None
+
+
 def configured_ner_supported_types(*, enable_raner: bool = False) -> set[str]:
-    if not enable_raner:
+    if not enable_raner or not ner_model_available():
         return set()
     backend = configured_ner_backend()
     if backend == "gliner":
@@ -474,7 +499,7 @@ class ConfiguredNERRecognizer:
 
         self.backend = configured_ner_backend()
         self.custom_specs = active_custom_types()
-        if not enable_raner:
+        if not enable_raner or not ner_model_available(self.backend):
             self.recognizer = None
         elif self.backend == "gliner":
             self.recognizer: Any = GLiNER25Recognizer()
@@ -492,10 +517,15 @@ class ConfiguredNERRecognizer:
     def detect(self, text: str) -> list[EntityItem]:
         if self.recognizer is None:
             return []
-        with _ner_semaphore:
-            if self.backend == "gliner":
-                return self.recognizer.detect(text, custom_specs=self.custom_specs)
-            return self.recognizer.detect(text)
+        try:
+            with _ner_semaphore:
+                if self.backend == "gliner":
+                    return self.recognizer.detect(text, custom_specs=self.custom_specs)
+                return self.recognizer.detect(text)
+        except (RuntimeError, ImportError, OSError):
+            # Gracefully degrade to QingJiao regex + cross-border ISO rules if local weights are missing.
+            self.recognizer = None
+            return []
 
     def supported_types(self) -> set[str]:
         return configured_ner_supported_types(enable_raner=self.enabled)
