@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hackathon-s3-cover-16x9.png" alt="青椒智能脱敏：外贸涉密审单与合规出海AI" width="100%">
+  <img src="docs/images/qingjiao-logo.png" alt="青椒智能脱敏 Logo" width="88">
 </p>
 
 <h1 align="center">青椒智能脱敏：外贸涉密审单与合规出海 AI</h1>
@@ -15,6 +15,10 @@
   <a href="https://hackathon.qingjiaolab.com/mcp"><img alt="MCP" src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2Fmcp-0f766e.svg"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-12a150.svg"></a>
   <img alt="Leak" src="https://img.shields.io/badge/Outbound%20PII%20Leak-0%25-12a150.svg">
+</p>
+
+<p align="center">
+  <img src="docs/images/hackathon-s3-cover-16x9.png" alt="青椒智能脱敏：外贸涉密审单与合规出海AI" width="100%">
 </p>
 
 - **免登录在线体验**：https://hackathon.qingjiaolab.com （首次打开即自动预载 5 份已脱敏多格式示例文件，已直连知乎开放平台实时 API）
