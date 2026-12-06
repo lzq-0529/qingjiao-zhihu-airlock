@@ -19,8 +19,9 @@ from ...core.db import get_db
 from ...core.orm import Document, User, UserRedactionPreference
 from ...domain.field_registry import SELECTABLE_ENTITY_TYPES
 from ...domain.models import RedactionMap, RegionItem
-from ...domain.redaction_mode import render_text
+from ...domain.redaction_mode import FILENAME_SUFFIX, normalize_mode, render_text
 from ...formats.pdf.pdf_redact import export_redacted_pdf
+from ...formats.xlsx.xlsx_io import extract_xlsx_workbook
 from ...ocr.region_detection import detect_seal_regions
 from ...recognition.redactor import redact_text_with_items
 from ...services import document_service as docs
@@ -34,10 +35,10 @@ from ...zhihu import (
     get_sample,
     get_zhihu_client,
     match_zhihu_pitfalls,
+    merge_crossborder_entities,
     run_prepublish_check,
     run_zhida_airlock_audit,
     sample_pdf_path,
-    supplement_crossborder_entities,
 )
 from ..deps import scoped_user, user_lexicon_scope
 
@@ -192,6 +193,7 @@ def list_samples():
             {
                 "id": s["id"],
                 "kind": s.get("kind", "text"),
+                "redaction_mode": normalize_mode(s.get("redaction_mode")),
                 "title": s["title"],
                 "filename": s["filename"],
                 "category": s["category"],
@@ -221,8 +223,55 @@ def _cached_pdf_regions(sample_id: str, pdf_path: Path) -> list[dict[str, Any]]:
     return list(regions)
 
 
-def _compute_pdf_sample_bundle(sample_id: str, filename: str, pdf_path: Path) -> dict[str, Any]:
+_EXCEL_LEDGER_COLUMN_RULES: list[dict[str, Any]] = [
+    {"id": "col_order_no", "action": "redact", "header": {"match": "literal", "pattern": "订单编号"}, "entity_type": "OTHER_NUMBER", "header_row": 1},
+    {"id": "col_customer", "action": "redact", "header": {"match": "literal", "pattern": "客户全称"}, "entity_type": "ORGANIZATION", "header_row": 1},
+    {"id": "col_contact", "action": "redact", "header": {"match": "literal", "pattern": "采购对接人"}, "entity_type": "PERSON", "header_row": 1},
+    {"id": "col_phone", "action": "redact", "header": {"match": "literal", "pattern": "联系电话"}, "entity_type": "PHONE", "header_row": 1},
+    {"id": "col_email", "action": "redact", "header": {"match": "literal", "pattern": "联系邮箱"}, "entity_type": "EMAIL", "header_row": 1},
+    {"id": "col_account", "action": "redact", "header": {"match": "literal", "pattern": "结算账号 / IBAN"}, "entity_type": "BANK_ACCOUNT", "header_row": 1},
+    {"id": "col_fob", "action": "redact", "header": {"match": "literal", "pattern": "FOB底价"}, "entity_type": "MONEY", "header_row": 1},
+    {"id": "col_total", "action": "redact", "header": {"match": "literal", "pattern": "合同总额"}, "entity_type": "MONEY", "header_row": 1},
+]
+
+
+def _finalize_merged_map(
+    source_text: str,
+    base_map: RedactionMap,
+    *,
+    filename: str,
+    all_types: list[str],
+    redaction_mode: str,
+) -> RedactionMap:
+    merged_items = merge_crossborder_entities(source_text, list(base_map.items))
+    changed = len(merged_items) != len(base_map.items) or any(
+        a is not b for a, b in zip(merged_items, base_map.items)
+    )
+    if changed:
+        _, final_map = redact_text_with_items(
+            source_text,
+            merged_items,
+            source_file=filename,
+            merge_contract_fields=False,
+            entity_types=all_types,
+            pure_model=False,
+        )
+    else:
+        final_map = base_map
+    final_map.redaction_mode = normalize_mode(redaction_mode)
+    final_map.source_binary_digest = base_map.source_binary_digest
+    return final_map
+
+
+def _compute_pdf_sample_bundle(
+    sample_id: str,
+    filename: str,
+    pdf_path: Path,
+    *,
+    redaction_mode: str = "black_box",
+) -> dict[str, Any]:
     """Run QingJiao's full PDF text + cross-border + seal/signature/QR redaction in the active user lexicon."""
+    mode = normalize_mode(redaction_mode)
     pdf_bytes = pdf_path.read_bytes()
     file_b64 = base64.b64encode(pdf_bytes).decode("ascii")
     all_types = list(SELECTABLE_ENTITY_TYPES)
@@ -235,29 +284,19 @@ def _compute_pdf_sample_bundle(sample_id: str, filename: str, pdf_path: Path) ->
             "enable_raner": False,
             "enable_ocr": False,
             "entity_types": all_types,
-            "redaction_mode": "placeholder",
+            "redaction_mode": mode,
             "_defer_export": True,
         }
     )
     source_text = str(pdf_res["source_text"])
     base_map = RedactionMap.from_dict(pdf_res["redaction_map"])
-    extra_items = supplement_crossborder_entities(source_text, list(base_map.items))
-    if extra_items:
-        merged_items = sorted(
-            [*base_map.items, *extra_items],
-            key=lambda item: (item.start, -(item.end - item.start)),
-        )
-        _, final_map = redact_text_with_items(
-            source_text,
-            merged_items,
-            source_file=filename,
-            entity_types=all_types,
-            pure_model=False,
-        )
-    else:
-        final_map = base_map
-    final_map.redaction_mode = "placeholder"
-    final_map.source_binary_digest = base_map.source_binary_digest
+    final_map = _finalize_merged_map(
+        source_text,
+        base_map,
+        filename=filename,
+        all_types=all_types,
+        redaction_mode=mode,
+    )
 
     # Real OpenCV red seal + blue handwritten signature + QR code region detection (cached per PDF)
     regions = _cached_pdf_regions(sample_id, pdf_path)
@@ -280,23 +319,26 @@ def _compute_pdf_sample_bundle(sample_id: str, filename: str, pdf_path: Path) ->
         )
         for r in regions
     ]
-    redacted_text = render_text(source_text, final_map.items, "placeholder")
+    redacted_text = render_text(source_text, final_map.items, mode)
+    out_suffix = FILENAME_SUFFIX.get(mode, "脱敏")
+    out_name = f"{Path(filename).stem}_{out_suffix}.pdf"
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        out_path = Path(tmp_dir) / f"{Path(filename).stem}_已脱敏.pdf"
+        out_path = Path(tmp_dir) / out_name
         export_redacted_pdf(
             pdf_path,
             out_path,
             final_map,
             source_text=source_text,
-            mode="placeholder",
+            mode=mode,
         )
         redacted_pdf_b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
 
     source_file = dict(ingested.get("sourceFile") or {})
+    source_file["redactionMode"] = mode
     source_file["redactedBase64"] = redacted_pdf_b64
     source_file["redactedPdf"] = redacted_pdf_b64
-    source_file["redactedName"] = f"{Path(filename).stem}_已脱敏.pdf"
+    source_file["redactedName"] = out_name
     source_file["renderedMapRevision"] = final_map.review_revision
 
     return {
@@ -314,71 +356,128 @@ def _compute_office_sample_bundle(
     kind: str,
     filename: str,
     asset_path: Path,
+    *,
+    redaction_mode: str = "placeholder",
 ) -> dict[str, Any]:
-    """Run QingJiao's full DOCX / XLSX / PPTX redaction & highlight export in the active user lexicon."""
+    """Run QingJiao's full DOCX / XLSX / PPTX redaction + cross-border supplement & highlight export."""
+    mode = normalize_mode(redaction_mode)
     raw_bytes = asset_path.read_bytes()
     file_b64 = base64.b64encode(raw_bytes).decode("ascii")
     all_types = list(SELECTABLE_ENTITY_TYPES)
     ingested = docs.ingest_bytes(filename, file_b64)
     source_file = dict(ingested.get("sourceFile") or {})
+    source_file["redactionMode"] = mode
 
     if kind == "docx":
-        res = engine.redact_docx_payload(
+        detect_res = engine.redact_docx_payload(
             {
                 "filename": filename,
                 "file_base64": file_b64,
                 "enable_raner": False,
                 "entity_types": all_types,
-                "redaction_mode": "placeholder",
+                "redaction_mode": mode,
+                "_defer_export": True,
+            }
+        )
+        source_text = str(detect_res.get("source_text") or ingested.get("sourceText") or "")
+        base_map = RedactionMap.from_dict(detect_res["redaction_map"])
+        final_map = _finalize_merged_map(
+            source_text, base_map, filename=filename, all_types=all_types, redaction_mode=mode
+        )
+        res = engine.export_redacted_docx_payload(
+            {
+                "filename": filename,
+                "file_base64": file_b64,
+                "redaction_map": final_map.to_dict(),
+                "redaction_mode": mode,
             }
         )
         source_file["redactedBase64"] = res.get("file_base64") or ""
-        source_file["redactedName"] = res.get("filename") or f"{Path(filename).stem}_已脱敏.docx"
+        source_file["redactedName"] = res.get("filename") or f"{Path(filename).stem}_{FILENAME_SUFFIX.get(mode, '脱敏')}.docx"
         source_file["highlightOriginalBase64"] = res.get("highlight_original_base64") or ""
         source_file["highlightRedactedBase64"] = res.get("highlight_redacted_base64") or ""
         source_file["highlightVersion"] = res.get("highlight_version")
+        hints = detect_res.get("redaction_hints") or []
     elif kind == "xlsx":
-        res = engine.redact_xlsx_payload(
+        detect_res = engine.redact_xlsx_payload(
             {
                 "filename": filename,
                 "file_base64": file_b64,
                 "enable_raner": False,
                 "entity_types": all_types,
-                "redaction_mode": "placeholder",
+                "redaction_mode": mode,
+                "column_rules": _EXCEL_LEDGER_COLUMN_RULES if sample_id == "crossborder-excel-ledger" else None,
+                "_defer_export": True,
             }
         )
-        source_file["workbook"] = res.get("workbook") or source_file.get("workbook")
-        source_file["redactedWorkbook"] = res.get("redacted_workbook")
+        source_text = str(detect_res.get("source_text") or ingested.get("sourceText") or "")
+        base_map = RedactionMap.from_dict(detect_res["redaction_map"])
+        final_map = _finalize_merged_map(
+            source_text, base_map, filename=filename, all_types=all_types, redaction_mode=mode
+        )
+        res = engine.export_redacted_xlsx_payload(
+            {
+                "filename": filename,
+                "file_base64": file_b64,
+                "redaction_map": final_map.to_dict(),
+                "redaction_mode": mode,
+            }
+        )
+        redacted_workbook = None
+        if res.get("file_base64"):
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_out = Path(tmp_dir) / "redacted.xlsx"
+                tmp_out.write_bytes(base64.b64decode(res["file_base64"]))
+                redacted_workbook = extract_xlsx_workbook(tmp_out)
+        source_file["workbook"] = detect_res.get("workbook") or source_file.get("workbook")
+        source_file["redactedWorkbook"] = redacted_workbook or detect_res.get("redacted_workbook")
         source_file["redactedBase64"] = res.get("file_base64") or ""
-        source_file["redactedName"] = res.get("filename") or f"{Path(filename).stem}_已脱敏.xlsx"
+        source_file["redactedName"] = res.get("filename") or f"{Path(filename).stem}_{FILENAME_SUFFIX.get(mode, '脱敏')}.xlsx"
         source_file["highlightOriginalBase64"] = res.get("highlight_original_base64") or ""
         source_file["highlightRedactedBase64"] = res.get("highlight_redacted_base64") or ""
         source_file["highlightVersion"] = res.get("highlight_version")
+        hints = detect_res.get("redaction_hints") or []
     elif kind == "pptx":
+        detect_res = engine.pptx_payload(
+            {
+                "filename": filename,
+                "file_base64": file_b64,
+                "enable_raner": False,
+                "entity_types": all_types,
+                "redaction_mode": mode,
+                "_defer_export": True,
+            },
+            action="redact",
+        )
+        source_text = str(detect_res.get("source_text") or ingested.get("sourceText") or "")
+        base_map = RedactionMap.from_dict(detect_res["redaction_map"])
+        final_map = _finalize_merged_map(
+            source_text, base_map, filename=filename, all_types=all_types, redaction_mode=mode
+        )
         res = engine.pptx_payload(
             {
                 "filename": filename,
                 "file_base64": file_b64,
-                "enable_raner": False,
-                "entity_types": all_types,
-                "redaction_mode": "placeholder",
+                "redaction_map": final_map.to_dict(),
+                "redaction_mode": mode,
             },
-            action="redact",
+            action="export",
         )
         source_file["redactedBase64"] = res.get("file_base64") or ""
-        source_file["redactedName"] = res.get("filename") or f"{Path(filename).stem}_已脱敏.pptx"
+        source_file["redactedName"] = res.get("filename") or f"{Path(filename).stem}_{FILENAME_SUFFIX.get(mode, '脱敏')}.pptx"
         source_file["highlightOriginalBase64"] = res.get("highlight_original_base64") or ""
         source_file["highlightRedactedBase64"] = res.get("highlight_redacted_base64") or ""
         source_file["highlightVersion"] = res.get("highlight_version")
+        hints = detect_res.get("redaction_hints") or []
     else:
         raise ValueError(f"Unsupported office sample kind: {kind}")
 
     return {
         "raw_bytes": raw_bytes,
-        "sourceText": str(res.get("source_text") or ingested.get("sourceText") or ""),
-        "redactedText": str(res.get("redacted_text") or ""),
-        "redactionMap": res.get("redaction_map"),
-        "redactionHints": res.get("redaction_hints") or [],
+        "sourceText": source_text,
+        "redactedText": str(res.get("redacted_text") or render_text(source_text, final_map.items, mode)),
+        "redactionMap": res.get("redaction_map") or final_map.to_dict(),
+        "redactionHints": hints,
         "sourceFile": source_file,
     }
 
@@ -396,12 +495,13 @@ def load_sample_into_workbench(
 
     filename = str(sample["filename"])
     kind = str(sample.get("kind") or "text")
+    target_mode = normalize_mode(sample.get("redaction_mode"))
     asset_path = sample_pdf_path(sample) if kind in ("pdf", "docx", "xlsx", "pptx") else None
 
     with user_lexicon_scope(db, user.id):
         # PDF sample with real layout + red seal + handwritten signatures + QR code
         if kind == "pdf" and asset_path is not None:
-            bundle = _compute_pdf_sample_bundle(sample_id, filename, asset_path)
+            bundle = _compute_pdf_sample_bundle(sample_id, filename, asset_path, redaction_mode=target_mode)
             doc = docs.create_from_upload(db, user, filename, bundle["pdf_bytes"], kind="source")
             docs.apply_workspace(
                 db,
@@ -423,6 +523,7 @@ def load_sample_into_workbench(
                 "sample": {
                     "id": sample["id"],
                     "kind": "pdf",
+                    "redaction_mode": target_mode,
                     "title": sample["title"],
                     "recommended_focus": sample["recommended_focus"],
                 },
@@ -430,7 +531,9 @@ def load_sample_into_workbench(
 
         # Word / Excel / PPT real binary Office samples
         if kind in ("docx", "xlsx", "pptx") and asset_path is not None:
-            bundle = _compute_office_sample_bundle(sample_id, kind, filename, asset_path)
+            bundle = _compute_office_sample_bundle(
+                sample_id, kind, filename, asset_path, redaction_mode=target_mode
+            )
             doc = docs.create_from_upload(db, user, filename, bundle["raw_bytes"], kind="source")
             docs.apply_workspace(
                 db,
@@ -452,12 +555,13 @@ def load_sample_into_workbench(
                 "sample": {
                     "id": sample["id"],
                     "kind": kind,
+                    "redaction_mode": target_mode,
                     "title": sample["title"],
                     "recommended_focus": sample["recommended_focus"],
                 },
             }
 
-        # Text sample with ALL selectable entity types + cross-border ISO rules
+        # Text sample with ALL selectable entity types + cross-border ISO rules (default: asterisk)
         text = str(sample["text"])
         doc = docs.create_from_upload(db, user, filename, text.encode("utf-8"), kind="source")
         pref = db.get(UserRedactionPreference, user.id)
@@ -470,7 +574,7 @@ def load_sample_into_workbench(
                     "source_file": filename,
                     "enable_raner": enable_raner,
                     "entity_types": all_types,
-                    "mode": "placeholder",
+                    "redaction_mode": target_mode,
                 }
             )
         except Exception:
@@ -480,27 +584,19 @@ def load_sample_into_workbench(
                     "source_file": filename,
                     "enable_raner": False,
                     "entity_types": all_types,
-                    "mode": "placeholder",
+                    "redaction_mode": target_mode,
                 }
             )
 
         base_map = RedactionMap.from_dict(redacted["redaction_map"])
-        extra_items = supplement_crossborder_entities(text, list(base_map.items))
-        if extra_items:
-            merged_items = sorted(
-                [*base_map.items, *extra_items],
-                key=lambda item: (item.start, -(item.end - item.start)),
-            )
-            _, final_map = redact_text_with_items(
-                text,
-                merged_items,
-                source_file=filename,
-                entity_types=all_types,
-                pure_model=False,
-            )
-            final_map.redaction_mode = "placeholder"
-            redacted["redacted_text"] = render_text(text, final_map.items, "placeholder")
-            redacted["redaction_map"] = final_map.to_dict()
+        final_map = _finalize_merged_map(
+            text,
+            base_map,
+            filename=filename,
+            all_types=all_types,
+            redaction_mode=target_mode,
+        )
+        redacted_text = render_text(text, final_map.items, target_mode)
 
         docs.apply_workspace(
             db,
@@ -509,8 +605,8 @@ def load_sample_into_workbench(
                 "name": filename,
                 "sourceMode": "review",
                 "sourceText": text,
-                "redactedText": redacted["redacted_text"],
-                "redactionMap": redacted["redaction_map"],
+                "redactedText": redacted_text,
+                "redactionMap": final_map.to_dict(),
                 "redactionHints": redacted.get("redaction_hints", []),
             },
         )
@@ -521,6 +617,7 @@ def load_sample_into_workbench(
             "sample": {
                 "id": sample["id"],
                 "kind": "text",
+                "redaction_mode": target_mode,
                 "title": sample["title"],
                 "recommended_focus": sample["recommended_focus"],
             },

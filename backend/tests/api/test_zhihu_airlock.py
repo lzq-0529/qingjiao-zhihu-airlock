@@ -258,27 +258,111 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
     def test_all_five_format_samples_load_and_redact(self) -> None:
         self.assertEqual(self.client.post("/api/auth/guest").status_code, 200)
         expected = [
-            ("crossborder-oem-contract", "pdf"),
-            ("crossborder-word-nda", "docx"),
-            ("crossborder-excel-ledger", "xlsx"),
-            ("crossborder-ppt-deck", "pptx"),
-            ("overseas-rfq-dispute", "text"),
+            (
+                "crossborder-oem-contract",
+                "pdf",
+                "black_box",
+                [
+                    "PO-2026-DE8841", "2026年12月06日", "2026-12-06", "深圳深湾智造科技有限公司",
+                    "91440300MA5F8K291X", "Nordlicht Robotics GmbH", "DE298471653", "深圳市南山区",
+                    "科苑南路3099号", "Landsberger", "Munich, Germany", "陈启明", "13800138899",
+                    "qiming.chen@shenwan-example.cn", "Klaus Weber", "+49 89 4120 7788",
+                    "klaus.weber@nordlicht-example.de", "6222021001123456789", "招商银行深圳南山支行",
+                    "DE89 3704 0044 0532 0130 00", "COBADEFFXXX", "42.50", "1,530,000", "212,500",
+                    "130,000", "192.168.10.25", "慕尼黑地方法院", "44030519900815241X", "深圳南山",
+                ],
+            ),
+            (
+                "crossborder-word-nda",
+                "docx",
+                "placeholder",
+                [
+                    "PO-2026-EU7731", "2026年12月06日", "深圳深湾智造科技有限公司", "91440300MA5F8K291X",
+                    "陈启明", "13800138899", "qiming.chen@shenwan-example.cn", "44030519900815241X",
+                    "深圳市南山区", "科苑南路3099号", "6222021001123456789", "招商银行深圳南山支行",
+                    "Nordlicht Robotics GmbH", "DE298471653", "Landsberger", "Klaus Weber",
+                    "+49 89 4120 7788", "DE89 3704 0044 0532 0130 00", "COBADEFFXXX",
+                    "2,400,000", "335,000", "128.00", "192.168.10.25", "500,000",
+                ],
+            ),
+            (
+                "crossborder-excel-ledger",
+                "xlsx",
+                "placeholder",
+                [
+                    "PO-2026-DE8841", "PO-2026-US4419", "PO-2026-CN9021", "PO-2026-CN9055", "PO-2026-SH3310",
+                    "Nordlicht Robotics GmbH", "Pacific Crest Home Goods LLC", "深圳深湾智造科技有限公司",
+                    "广州岭南精密制造有限公司", "上海星澜智能装备有限公司", "Klaus Weber", "Sarah Miller",
+                    "陈启明", "李明远", "赵建国", "+49 89 4120 7788", "+1-415-555-0198", "13800138899",
+                    "13900139922", "13600136655", "DE89 3704 0044 0532 0130 00",
+                    "GB29 NWBK 6016 1331 9268 19", "6222021001123456789", "6228480018827364512",
+                    "6217000010092837461", "42.50", "28.80", "1,530,000", "86,400", "192.168.10.25", "10.24.88.16",
+                ],
+            ),
+            (
+                "crossborder-ppt-deck",
+                "pptx",
+                "black_box",
+                [
+                    "深圳深湾智造科技有限公司", "91440300MA5F8K291X", "陈启明", "13800138899",
+                    "qiming.chen@shenwan-example.cn", "深圳市南山区", "科苑南路3099号",
+                    "Nordlicht Robotics GmbH", "DE298471653", "Klaus Weber", "+49 89 4120 7788",
+                    "42.50", "1,530,000", "212,500", "6222021001123456789", "DE89 3704 0044 0532 0130 00",
+                    "COBADEFFXXX", "PO-2026-DE8841", "192.168.10.25", "周明", "14403201810092831",
+                ],
+            ),
+            (
+                "overseas-rfq-dispute",
+                "text",
+                "asterisk",
+                [
+                    "TK-2026-US4419", "PO-2026-US4419", "BL-SZX26091842", "2026-12-06",
+                    "Pacific Crest Home Goods LLC", "Sarah Miller", "+1-415-555-0198",
+                    "sarah.miller@pacificcrest-example.com", "450 Mission Street", "185.220.101.42",
+                    "广州岭南精密制造有限公司", "Guangzhou Lingnan Precision", "李明远", "13900139922",
+                    "mingyuan.li@lingnan-example.cn", "440106198905123418", "6222021001123456789",
+                    "招商银行深圳南山支行", "192.168.10.25", "86,400", "622,000", "15,500", "6,200",
+                    "GB29 NWBK 6016 1331 9268 19", "NWBKGB2LXXX",
+                ],
+            ),
         ]
-        for sample_id, kind in expected:
+        for sample_id, kind, expected_mode, forbidden in expected:
             res = self.client.post(f"/api/zhihu/samples/{sample_id}/load")
             self.assertEqual(res.status_code, 200, f"{sample_id}: {res.text}")
             body = res.json()
             self.assertEqual(body["sample"]["kind"], kind)
+            self.assertEqual(body["sample"]["redaction_mode"], expected_mode)
             doc = body["document"]
             self.assertEqual(doc["sourceMode"], "review")
-            self.assertGreater(len(doc["redactionMap"]["items"]), 8, f"{sample_id} items")
+            self.assertEqual(doc["redactionMap"]["redaction_mode"], expected_mode)
+            self.assertGreater(len(doc["redactionMap"]["items"]), 18, f"{sample_id} items")
+            rtext = doc["redactedText"]
+            for secret in forbidden:
+                self.assertNotIn(secret, rtext, f"{sample_id} leaked secret: {secret}")
+            if expected_mode == "black_box":
+                self.assertIn("█", rtext)
+            elif expected_mode == "asterisk":
+                self.assertIn("***", rtext)
+            else:
+                self.assertIn("{{", rtext)
             if kind in ("docx", "xlsx", "pptx"):
                 sf = doc["sourceFile"]
                 self.assertEqual(sf.get("type"), kind)
+                self.assertEqual(sf.get("redactionMode"), expected_mode)
                 self.assertTrue(
                     sf.get("redactedBase64") or sf.get("redactedName"),
                     f"{sample_id} missing redacted export metadata: {list(sf.keys())}",
                 )
+            # Even black_box (PDF/PPT) & asterisk (TXT) must work seamlessly in Zhihu Zhida audit!
+            audit_res = self.client.post(
+                f"/api/zhihu/documents/{doc['id']}/audit",
+                json={"focus": "审阅合规风险"},
+            )
+            self.assertEqual(audit_res.status_code, 200, f"{sample_id} audit: {audit_res.text}")
+            audit = audit_res.json()
+            self.assertTrue(audit["outbound_audit"]["passed"], f"{sample_id} outbound leak")
+            self.assertEqual(audit["outbound_audit"]["leaked_count"], 0)
+            self.assertTrue(audit["restore_result"]["ok"], f"{sample_id} restore failed")
 
 
 if __name__ == "__main__":

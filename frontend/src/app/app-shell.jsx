@@ -215,8 +215,8 @@ function ShellFrame() {
               {sampleMenuOpen && (
                 <div className="zhihu-sample-menu">
                   <div className="zhihu-sample-menu-head">
-                    <strong>多格式演示示例（PDF / Word / Excel / PPT / TXT）</strong>
-                    <span>全部 100% 虚构数据，自动完成本地全要素识别高亮，可直接发给知乎直答</span>
+                    <strong>五格式 × 三模式演示示例（涂黑 / 占位符 / 星号）</strong>
+                    <span>PDF/PPT 默认涂黑 · Word/Excel 默认占位符 · TXT 默认星号，均零漏遮且支持直达知乎直答审单</span>
                   </div>
                   {samples.map((s) => (
                     <button

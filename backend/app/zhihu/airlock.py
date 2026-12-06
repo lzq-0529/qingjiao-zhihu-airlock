@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from ..core.orm import Document
 from ..domain.models import RedactionMap
+from ..domain.redaction_mode import render_text
 from ..domain.restorer import PLACEHOLDER_PATTERN, restoration_status, restore_text
 from .client import ZhihuApiError, ZhihuOpenClient, get_zhihu_client
 
@@ -169,13 +170,28 @@ def extract_document_airlock_data(doc: Document) -> tuple[str, RedactionMap, dic
         else RedactionMap(source_file=doc.name or "document.txt")
     )
 
+    # When a document was exported in irreversible visual mode (black_box / asterisk),
+    # rebuild the reversible {{类型_编号}} placeholder text from source_text + redaction_map.items
+    # so Zhihu Zhida audit & Fail-Closed local restoration still work seamlessly!
+    airlock_text = redacted_text
+    if (doc.source_text or "").strip() and redaction_map.items:
+        has_placeholders = any(
+            (item.redacted_text or "").strip() in redacted_text
+            for item in redaction_map.items
+            if (item.redacted_text or "").strip().startswith("{{")
+        )
+        if not has_placeholders or redaction_map.redaction_mode != "placeholder":
+            rebuilt = render_text(doc.source_text or "", redaction_map.items, "placeholder").strip()
+            if rebuilt:
+                airlock_text = rebuilt
+
     mapping: dict[str, str] = {}
     for item in redaction_map.items:
         tok = (item.redacted_text or "").strip()
         orig = (item.original_text or "").strip()
-        if tok and orig and tok != orig and tok in redacted_text:
+        if tok and orig and tok != orig and tok in airlock_text:
             mapping[tok] = orig
-    return redacted_text, redaction_map, mapping
+    return airlock_text, redaction_map, mapping
 
 
 def verify_zero_leak(outbound_text: str, mapping: dict[str, str]) -> dict[str, Any]:
@@ -243,7 +259,7 @@ def _build_replay_zhida_reply(
 
     if "GDPR" in upper or "OA 90" in upper or "信用证" in redacted_text:
         seller = orgs[0] if orgs else "卖方主体"
-        buyer_match = re.search(r"买方[^：:]*[：:]\s*(\{\{[^{}]+\}\})", redacted_text)
+        buyer_match = re.search(r"买方[^：:|\n]*[：:|]\s*(\{\{机构_[^{}]+\}\})", redacted_text)
         buyer = (
             buyer_match.group(1)
             if buyer_match and buyer_match.group(1) in mapping

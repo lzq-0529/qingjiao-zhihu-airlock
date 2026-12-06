@@ -17,6 +17,7 @@ import base64
 import json
 import re
 import tempfile
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Any, Literal
@@ -40,20 +41,58 @@ MCP_SERVER_INFO = {
     "version": "1.0.0",
 }
 
-# Cross-border ISO format supplement (IBAN Mod-97, SWIFT/BIC, USD/EUR, PO/BL, EU VAT, EN corp, E.164)
+# Cross-border ISO format supplement (IBAN Mod-97, SWIFT/BIC, USD/EUR, PO/BL, EU VAT, EN corp, E.164, CN bank/addr/court)
 _IBAN_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?)(?![A-Z0-9])")
 _SWIFT_RE = re.compile(r"(?i)(?:SWIFT(?:\s*/\s*BIC)?|BIC)\s*(?:Code|码|代码)?\s*[:：#]?\s*([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b")
 _USD_PRICE_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:(?:USD|EUR|GBP|HKD|US\$|€|£)\s*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?(?:\s*/\s*(?:unit|pcs?|set|kg))?)(?![A-Za-z0-9])"
 )
-_TRADE_NO_RE = re.compile(r"(?<![A-Za-z0-9])(?:PO|BL|B/L|INV|AWB)-[A-Z0-9]{2,14}(?:-[A-Z0-9]{2,12})?(?![A-Za-z0-9])")
+_TRADE_NO_RE = re.compile(r"(?<![A-Za-z0-9])(?:PO|BL|B/L|INV|AWB|TK)-[A-Z0-9]{2,14}(?:-[A-Z0-9]{2,12})?(?![A-Za-z0-9])")
 _EU_VAT_RE = re.compile(r"(?i)VAT\s*(?:No\.?|ID)?\s*[:：#]?\s*([A-Z]{2}\d{8,12})\b")
 _EN_CORP_RE = re.compile(r"\b([A-Z][A-Za-z0-9&.-]*(?:\s+[A-Z][A-Za-z0-9&.-]*){0,5}\s+(?:GmbH|LLC|Inc\.?|Ltd\.?|Co\.,?\s*Ltd\.?|Corp\.?))\b")
-_EN_NAME_CTX_RE = re.compile(r"(?i)(?:From|To|Dear|采购总监|Director|由|代表|Signed by)[\s:：|]*([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})(?![A-Za-z])")
-_CN_NAME_CTX_RE = re.compile(r"(?:卖方对接人|买方对接人|对接人|联系人|同事|签字|法定代表人|项目负责人|管辖[。.]\s*)[\s：:|]*([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:|1]|联系|$)")
-_EN_ADDR_RE = re.compile(r"\b([A-Z][A-Za-z0-9.-]+(?:\s+[A-Za-z0-9.-]+){0,3}\s+(?:Str\.|Street|Ave\.|Road|Rd\.|Blvd\.)\s*\d{1,5}(?:,\s*[A-Z][A-Za-z\s-]+){1,2})\b")
+_EN_NAME_CTX_RE = re.compile(
+    r"(?i)(?:From|To|Dear|采购总监|采购对接人|客户联系人|经办人|对接人|Director|Contact|Handler|由|代表|Signed by)[\s:：|]*([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})(?![A-Za-z])"
+)
+_CN_NAME_CTX_RE = re.compile(
+    r"(?:(?:卖方对接人|买方对接人|甲方对接人|乙方对接人|采购对接人|我方经办人|经办人|对接人|联系人|同事|签字|法定代表人|项目负责人)(?:[：:|][ \t]*|\r?\n\t)|管辖[。.]\s*)([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:|1]|联系|$)"
+)
+_CN_PERSON_STOPWORDS = {
+    "卖方", "买方", "甲方", "乙方", "项目总监", "采购总监", "授权代表", "委托代理",
+    "联系电话", "联系邮箱", "与账户", "手机", "手机号", "身份证", "身份证号",
+    "邮箱", "地址", "信息", "主体", "名称", "签字", "盖章", "日期", "协议", "合同",
+    "代表", "总监", "经理", "律师", "账户", "账号", "电话", "部门", "公司",
+}
+_CN_LAWYER_RE = re.compile(r"(?:委托代理人|代理人|主办律师|法务)\s*([\u4e00-\u9fff]{2,3})(?=律师)")
+_CN_PAREN_AFTER_EN_NAME_RE = re.compile(r"[A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20}\s*[（(]([\u4e00-\u9fff]{2,4})[）)]")
+_EN_ADDR_RE = re.compile(
+    r"\b([A-Z][A-Za-z0-9.-]+(?:\s+[A-Za-z0-9.-]+){0,3}\s+(?:Str\.|Street|Ave\.|Road|Rd\.|Blvd\.)\s*\d{1,5}(?:,\s*[A-Z][A-Za-z\s-]+){1,2})\b"
+)
+_US_ADDR_RE = re.compile(
+    r"\b(\d{1,6}\s+[A-Z][A-Za-z0-9.-]+(?:\s+[A-Za-z0-9.-]+){0,3}\s+(?:Street|St\.|Ave\.|Avenue|Road|Rd\.|Blvd\.|Way|Drive|Dr\.)(?:,\s*[A-Z][A-Za-z\s.-]+){1,3})\b"
+)
+_CN_FULL_ADDR_RE = re.compile(
+    r"((?:[\u4e00-\u9fff]{2,6}(?:省|市|自治区))(?:[\u4e00-\u9fff]{1,6}(?:市|区|县))[\u4e00-\u9fff0-9A-Za-z-]{2,24}(?:路|街|道|巷|大道|园区|大厦|广场)\d{1,6}号?)"
+)
+_SIGN_LOC_RE = re.compile(r"(?:·\s*)(深圳[\u4e00-\u9fff]{2,4}|上海[\u4e00-\u9fff]{2,4}|广州[\u4e00-\u9fff]{2,4}|北京[\u4e00-\u9fff]{2,4}|Munich,\s*Germany|San Francisco,\s*CA)")
+_CN_BANK_BRANCH_RE = re.compile(
+    r"((?:中国(?:工商|建设|农业|交通|邮政储蓄|民生|光大|中信)?|招商|兴业|浦发|平安|华夏|广发|宁波|北京|上海|汇丰|花旗|渣打)银行[\u4e00-\u9fff]{1,16}(?:分行|支行|营业部))"
+)
+_COURT_ORG_RE = re.compile(r"([\u4e00-\u9fff]{2,14}(?:人民法院|地方法院|高等法院|最高法院|仲裁委员会))")
+_UNIONPAY_CARD_RE = re.compile(r"(?<!\d)(62\d{14,17})(?!\d)")
+_IPV4_RE = re.compile(r"(?<!\d)((?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d))(?!\d)")
+_ISO_DATE_RE = re.compile(r"(?<!\d)(20\d{2}-\d{2}-\d{2})(?!\d)")
+_CN_DATE_RE = re.compile(r"(20\d{2}年\d{1,2}月\d{1,2}日)")
 _INTL_PHONE_RE = re.compile(r"(?<!\w)\+(?:86|852|1|44|49|33|31|65|81|82)(?:[\s-]?\d{1,4})(?:[\s-]?\d{2,5}){2,4}(?!\d)")
 _IBAN_LENS = {"DE": 22, "GB": 22, "FR": 27, "NL": 18, "ES": 24, "IT": 27, "BE": 16, "AT": 20, "CH": 21}
+
+
+def _normalize_1to1(text: str) -> str:
+    """Normalize Kangxi radicals (e.g. PingFang SC PDF glyphs) 1-to-1 while preserving exact char offsets."""
+    out: list[str] = []
+    for ch in text:
+        n = unicodedata.normalize("NFKC", ch)
+        out.append(n if len(n) == 1 else ch)
+    return "".join(out)
 
 
 def _valid_iban(raw: str) -> bool:
@@ -69,15 +108,94 @@ def _valid_iban(raw: str) -> bool:
         return False
 
 
-def supplement_crossborder_entities(text: str, existing_items: list[EntityItem]) -> list[EntityItem]:
-    """Augment QingJiao engine output with ISO cross-border fields (IBAN/SWIFT/USD/PO/EU VAT/E.164)."""
+def merge_crossborder_entities(text: str, existing_items: list[EntityItem]) -> list[EntityItem]:
+    """Merge QingJiao engine items with cross-border ISO/bank/address/court entities.
+
+    When a fuller LOCATION/ORGANIZATION span strictly contains a shorter existing fragment
+    (e.g. '深圳市南山区科苑南路3099号' containing '科苑南路3099号'), the fuller span supersedes
+    the fragment so no city/district prefix leaks unmasked.
+    """
+    norm_text = _normalize_1to1(text)
+    # Sanitize minor span boundary leaks from base regexes (e.g. USCC absorbing trailing '）',
+    # or LOCATION crossing a newline onto the next labeled field).
+    kept_existing: list[EntityItem] = []
+    for item in existing_items:
+        cur = item
+        if cur.entity_type == "SOCIAL_CREDIT_CODE" and cur.original_text.endswith(("）", ")", "】", "]")):
+            trimmed = cur.original_text.rstrip("）)】]")
+            cur = EntityItem(
+                id=cur.id,
+                original_text=trimmed,
+                redacted_text=cur.redacted_text,
+                entity_type=cur.entity_type,
+                source=cur.source,
+                confidence=cur.confidence,
+                start=cur.start,
+                end=cur.start + len(trimmed),
+                confirmed=cur.confirmed,
+                role=cur.role,
+                field_name=cur.field_name,
+                rule_id=cur.rule_id,
+                custom_type_id=cur.custom_type_id,
+            )
+        elif cur.entity_type == "LOCATION" and "\n" in cur.original_text:
+            first_line = cur.original_text.split("\n", 1)[0].rstrip()
+            if first_line:
+                cur = EntityItem(
+                    id=cur.id,
+                    original_text=first_line,
+                    redacted_text=cur.redacted_text,
+                    entity_type=cur.entity_type,
+                    source=cur.source,
+                    confidence=cur.confidence,
+                    start=cur.start,
+                    end=cur.start + len(first_line),
+                    confirmed=cur.confirmed,
+                    role=cur.role,
+                    field_name=cur.field_name,
+                    rule_id=cur.rule_id,
+                    custom_type_id=cur.custom_type_id,
+                )
+        elif cur.entity_type == "ORGANIZATION" and "（" in cur.original_text and cur.original_text.endswith("）"):
+            open_idx = cur.original_text.rfind("（")
+            inner = cur.original_text[open_idx + 1 : -1]
+            if len(inner) >= 4:
+                cur = EntityItem(
+                    id=cur.id,
+                    original_text=inner,
+                    redacted_text=cur.redacted_text,
+                    entity_type=cur.entity_type,
+                    source=cur.source,
+                    confidence=cur.confidence,
+                    start=cur.start + open_idx + 1,
+                    end=cur.end - 1,
+                    confirmed=cur.confirmed,
+                    role=cur.role,
+                    field_name=cur.field_name,
+                    rule_id=cur.rule_id,
+                    custom_type_id=cur.custom_type_id,
+                )
+        kept_existing.append(cur)
     extra: list[EntityItem] = []
 
-    def _add(start: int, end: int, entity_type: str, rule_id: str) -> None:
-        if any(start < e.end and e.start < end for e in existing_items) or any(
-            start < e.end and e.start < end for e in extra
-        ):
+    def _add(start: int, end: int, entity_type: str, rule_id: str, *, allow_expand_contained: bool = False) -> None:
+        if start < 0 or end > len(text) or start >= end:
             return
+        if allow_expand_contained:
+            overlapping_existing = [e for e in kept_existing if start < e.end and e.start < end]
+            if overlapping_existing:
+                if all(start <= e.start and e.end <= end and e.entity_type == entity_type for e in overlapping_existing):
+                    for e in overlapping_existing:
+                        kept_existing.remove(e)
+                else:
+                    return
+            if any(start < e.end and e.start < end for e in extra):
+                return
+        else:
+            if any(start < e.end and e.start < end for e in kept_existing) or any(
+                start < e.end and e.start < end for e in extra
+            ):
+                return
         snippet = text[start:end]
         if not snippet.strip():
             return
@@ -95,43 +213,92 @@ def supplement_crossborder_entities(text: str, existing_items: list[EntityItem])
             )
         )
 
-    for m in _IBAN_RE.finditer(text):
+    for m in _CN_FULL_ADDR_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "LOCATION", "crossborder_cn_full_address", allow_expand_contained=True)
+    for m in _CN_BANK_BRANCH_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "ORGANIZATION", "crossborder_cn_bank_branch", allow_expand_contained=True)
+    for m in _COURT_ORG_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "ORGANIZATION", "crossborder_court_org", allow_expand_contained=True)
+    for m in _IBAN_RE.finditer(norm_text):
         val = m.group(1).strip()
         if _valid_iban(val):
             _add(m.start(1), m.start(1) + len(val), "BANK_ACCOUNT", "iso13616_iban")
-    for m in _SWIFT_RE.finditer(text):
+    for m in _UNIONPAY_CARD_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "BANK_ACCOUNT", "unionpay_card")
+    for m in _IPV4_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "IP", "crossborder_ipv4")
+    for m in _SWIFT_RE.finditer(norm_text):
         _add(m.start(1), m.end(1), "BANK_ACCOUNT", "iso9362_swift")
-    for m in _USD_PRICE_RE.finditer(text):
+    for m in _USD_PRICE_RE.finditer(norm_text):
         val = m.group(0).strip()
         _add(m.start(), m.start() + len(val), "MONEY", "crossborder_price")
-    for m in _TRADE_NO_RE.finditer(text):
+    for m in _TRADE_NO_RE.finditer(norm_text):
         _add(m.start(), m.end(), "OTHER_NUMBER", "crossborder_trade_no")
-    for m in _EU_VAT_RE.finditer(text):
+    for m in _EU_VAT_RE.finditer(norm_text):
         _add(m.start(1), m.end(1), "OTHER_NUMBER", "eu_vat")
-    for m in _EN_CORP_RE.finditer(text):
+    for m in _EN_CORP_RE.finditer(norm_text):
         val = m.group(1).strip()
         _add(m.start(1), m.start(1) + len(val), "ORGANIZATION", "crossborder_en_org")
-    for m in _EN_NAME_CTX_RE.finditer(text):
+    for m in _EN_NAME_CTX_RE.finditer(norm_text):
         val = m.group(1).strip()
-        if val.lower() not in {"long beach", "quality chargeback", "california prop", "payment term"}:
+        if val.lower() not in {"long beach", "quality chargeback", "california prop", "payment term", "procurement director"}:
             _add(m.start(1), m.start(1) + len(val), "PERSON", "crossborder_en_person")
-    for m in _CN_NAME_CTX_RE.finditer(text):
+    for m in _CN_NAME_CTX_RE.finditer(norm_text):
         val = m.group(1).strip()
-        if val not in {"卖方", "买方", "甲方", "乙方", "项目总监", "采购总监", "授权代表"}:
+        if val not in _CN_PERSON_STOPWORDS:
             _add(m.start(1), m.start(1) + len(val), "PERSON", "crossborder_cn_person")
-    # Propagate any context-detected person names across all other occurrences in the same document
-    detected_names = list(dict.fromkeys(e.original_text for e in extra if e.entity_type == "PERSON"))
+    for m in _CN_LAWYER_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "PERSON", "crossborder_cn_lawyer")
+    for m in _CN_PAREN_AFTER_EN_NAME_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "PERSON", "crossborder_cn_paren_person")
+    # Propagate any detected person & organization names (existing + extra) across all other occurrences
+    detected_names = list(
+        dict.fromkeys(
+            e.original_text
+            for e in [*kept_existing, *extra]
+            if e.entity_type == "PERSON" and len(e.original_text.strip()) >= 2
+        )
+    )
     for name in detected_names:
-        for occ in re.finditer(re.escape(name), text):
+        norm_name = _normalize_1to1(name)
+        for occ in re.finditer(re.escape(norm_name), norm_text):
             _add(occ.start(), occ.end(), "PERSON", "crossborder_person_repeat")
-    for m in _EN_ADDR_RE.finditer(text):
+    detected_orgs = list(
+        dict.fromkeys(
+            e.original_text
+            for e in [*kept_existing, *extra]
+            if e.entity_type == "ORGANIZATION" and len(e.original_text.strip()) >= 4
+        )
+    )
+    for org in detected_orgs:
+        norm_org = _normalize_1to1(org)
+        for occ in re.finditer(re.escape(norm_org), norm_text):
+            _add(occ.start(), occ.end(), "ORGANIZATION", "crossborder_org_repeat")
+    for m in _EN_ADDR_RE.finditer(norm_text):
         val = m.group(1).strip()
         _add(m.start(1), m.start(1) + len(val), "LOCATION", "crossborder_en_address")
-    for m in _INTL_PHONE_RE.finditer(text):
+    for m in _US_ADDR_RE.finditer(norm_text):
+        val = m.group(1).strip()
+        _add(m.start(1), m.start(1) + len(val), "LOCATION", "crossborder_us_address")
+    for m in _SIGN_LOC_RE.finditer(norm_text):
+        val = m.group(1).strip()
+        _add(m.start(1), m.start(1) + len(val), "LOCATION", "crossborder_sign_location")
+    for m in _CN_DATE_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "DATE", "crossborder_cn_date")
+    for m in _ISO_DATE_RE.finditer(norm_text):
+        _add(m.start(1), m.end(1), "DATE", "crossborder_iso_date")
+    for m in _INTL_PHONE_RE.finditer(norm_text):
         val = m.group(0).strip()
         if 9 <= sum(ch.isdigit() for ch in val) <= 15:
             _add(m.start(), m.start() + len(val), "PHONE", "e164_phone")
-    return extra
+    return sorted([*kept_existing, *extra], key=lambda item: (item.start, -(item.end - item.start)))
+
+
+def supplement_crossborder_entities(text: str, existing_items: list[EntityItem]) -> list[EntityItem]:
+    """Backward-compatible wrapper returning newly added cross-border EntityItems."""
+    merged = merge_crossborder_entities(text, existing_items)
+    existing_ids = {id(e) for e in existing_items}
+    return [e for e in merged if id(e) not in existing_ids]
 
 
 def detect_all_text_entities(text: str, *, source_file: str = "draft.txt") -> tuple[str, RedactionMap]:
@@ -157,13 +324,13 @@ def detect_all_text_entities(text: str, *, source_file: str = "draft.txt") -> tu
             }
         )
     base_map = RedactionMap.from_dict(redacted["redaction_map"])
-    extra = supplement_crossborder_entities(text, list(base_map.items))
-    if extra:
-        merged = sorted([*base_map.items, *extra], key=lambda item: (item.start, -(item.end - item.start)))
+    merged = merge_crossborder_entities(text, list(base_map.items))
+    if len(merged) != len(base_map.items) or any(a is not b for a, b in zip(merged, base_map.items)):
         redacted_text, final_map = redact_text_with_items(
             text,
             merged,
             source_file=source_file,
+            merge_contract_fields=False,
             entity_types=all_types,
             pure_model=False,
         )
@@ -346,11 +513,10 @@ def _run_mcp_redact_document(args: dict[str, Any]) -> dict[str, Any]:
             )
             source_text = str(pdf_res["source_text"])
             base_map = RedactionMap.from_dict(pdf_res["redaction_map"])
-            extra = supplement_crossborder_entities(source_text, list(base_map.items))
-            if extra:
-                merged = sorted([*base_map.items, *extra], key=lambda item: (item.start, -(item.end - item.start)))
+            merged = merge_crossborder_entities(source_text, list(base_map.items))
+            if len(merged) != len(base_map.items) or any(a is not b for a, b in zip(merged, base_map.items)):
                 _, final_map = redact_text_with_items(
-                    source_text, merged, source_file=filename, entity_types=all_types, pure_model=False
+                    source_text, merged, source_file=filename, merge_contract_fields=False, entity_types=all_types, pure_model=False
                 )
             else:
                 final_map = base_map

@@ -13,6 +13,7 @@ from .mcp_server import (
     MCP_TOOLS,
     execute_mcp_tool,
     mcp_router,
+    merge_crossborder_entities,
     run_prepublish_check,
     supplement_crossborder_entities,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "get_zhihu_client",
     "match_zhihu_pitfalls",
     "mcp_router",
+    "merge_crossborder_entities",
     "run_prepublish_check",
     "run_zhida_airlock_audit",
     "sample_pdf_path",
