@@ -17,16 +17,9 @@ export function AccountGateProvider({ children }) {
   const [uploadLimit, setUploadLimit] = useState(3);
   const pendingRef = useRef(null);
 
-  const requireAccount = useCallback(
-    (action, run) => {
-      if (!isGuest) {
-        return run?.();
-      }
-      pendingRef.current = run || null;
-      setPrompt({ action, mode: "register" });
-    },
-    [isGuest]
-  );
+  // Zhihu Hackathon S3 Open Demo: let judges & visitors use export, restore, and Zhihu AI
+  // directly without a commercial registration gate.
+  const requireAccount = useCallback((_action, run) => run?.(), []);
 
   useEffect(() => {
     function onRegisterRequired() {
