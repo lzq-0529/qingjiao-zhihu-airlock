@@ -8091,12 +8091,12 @@ export function RedactWorkbench() {
             />
             <button
               className="btn btn-ai"
-              title="把当前脱敏文件送到问答里处理"
+              title="把当前脱敏文件发给知乎直答审单（对方看不到真实隐私，结果回到本地自动还原）"
               disabled={activeDoc.isDraft || !persistableDocId(activeDoc.id)}
               onClick={() => requireAccount("chat", () => sendToChat())}
             >
               <MessageCircle size={16} />
-              <span>发送到问答</span>
+              <span>发给知乎直答</span>
             </button>
           </div>
 

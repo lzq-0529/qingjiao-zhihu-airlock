@@ -181,7 +181,75 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
             'data: {"choices":[{"index":0,"delta":{"content":"信用证软条款。"}}]}',
             "data: [DONE]",
         ]
-        self.assertEqual(_parse_zhida_sse_lines(sse_lines), "卖方 {{机构_0001}} 需警惕 信用证软条款。")
+        self.assertEqual(
+            _parse_zhida_sse_lines(sse_lines), "卖方 {{机构_0001}} 需警惕 信用证软条款。"
+        )
+
+    def test_pdf_sample_detects_seal_signatures_qr_and_text_entities(self) -> None:
+        self.assertEqual(self.client.post("/api/auth/guest").status_code, 200)
+        res = self.client.post("/api/zhihu/samples/crossborder-oem-contract/load")
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["sample"]["kind"], "pdf")
+        doc = body["document"]
+        self.assertEqual(doc["sourceMode"], "review")
+        self.assertEqual(doc["sourceFile"]["type"], "pdf")
+        self.assertTrue(doc["sourceFile"].get("redactedPdf"))
+        regions = doc["redactionMap"]["regions"]
+        labels = {r["recognized_text"] for r in regions}
+        self.assertIn("圆形公章", labels)
+        self.assertIn("手写签名", labels)
+        self.assertIn("二维码", labels)
+
+    def test_mcp_jsonrpc_server_and_precheck_tools(self) -> None:
+        # GET /mcp discovery
+        disc = self.client.get("/mcp")
+        self.assertEqual(disc.status_code, 200)
+        self.assertEqual(disc.json()["serverInfo"]["name"], "qingjiao-redact-mcp")
+
+        # initialize
+        init = self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init.status_code, 200)
+        self.assertIn("protocolVersion", init.json()["result"])
+
+        # tools/list
+        tl = self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        names = [t["name"] for t in tl.json()["result"]["tools"]]
+        self.assertIn("check_sensitive_info", names)
+        self.assertIn("redact_for_publish", names)
+        self.assertIn("redact_pdf_or_document", names)
+        self.assertIn("restore_ai_reply", names)
+
+        # tools/call check_sensitive_info + redact_for_publish
+        draft = "刚签了深圳深湾智造科技有限公司的订单，对接人陈启明电话 13800138899，德国买家 IBAN DE89 3704 0044 0532 0130 00，单价 USD 42.50/unit。"
+        chk = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "check_sensitive_info", "arguments": {"text": draft}},
+            },
+        )
+        self.assertEqual(chk.status_code, 200)
+        chk_data = chk.json()["result"]["structuredContent"]
+        self.assertFalse(chk_data["safe_to_publish"])
+        self.assertGreaterEqual(chk_data["total_findings"], 4)
+
+        red = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "redact_for_publish", "arguments": {"text": draft, "style": "natural"}},
+            },
+        )
+        red_data = red.json()["result"]["structuredContent"]
+        self.assertTrue(red_data["zero_leak_verified"])
+        self.assertNotIn("13800138899", red_data["safe_text"])
+        self.assertNotIn("DE89 3704 0044 0532 0130 00", red_data["safe_text"])
+        self.assertNotIn("深圳深湾智造科技有限公司", red_data["safe_text"])
 
 
 if __name__ == "__main__":

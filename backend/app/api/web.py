@@ -28,6 +28,7 @@ from .routers.redaction_config import router as redaction_config_router
 from .routers.workbench import router as workbench_router
 from .routers.zhihu import router as zhihu_router
 from ..zhihu.client import get_zhihu_client
+from ..zhihu.mcp_server import mcp_router
 from ..core.runtime_paths import resolve_ui_file, ui_dir
 
 logger = logging.getLogger(__name__)
@@ -213,6 +214,7 @@ def create_app(extra_routers: Sequence[APIRouter] = ()) -> FastAPI:
     app.include_router(admin_router)
     app.include_router(redaction_config_router)
     app.include_router(zhihu_router)
+    app.include_router(mcp_router)
     if not desktop:
         app.include_router(chat_router)
     for router in extra_routers:

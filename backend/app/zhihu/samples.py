@@ -1,38 +1,33 @@
-"""Synthetic cross-border & legal demo documents for Zhihu Hackathon S3 (100% fictional)."""
+"""Synthetic cross-border & legal demo documents for Zhihu Hackathon S3 (100% fictional).
+
+Sample #1 is a realistic 1-page bilingual PDF contract complete with:
+- Red circular official corporate seal (detected by OpenCV seal-v3)
+- Two blue-ink cursive handwritten signatures (detected by sig-v1)
+- Real scannable verification QR code (detected by qr-v1)
+- Bilingual corporate/banking/pricing/GDPR sensitive entities (IBAN, SWIFT, VAT, USD, IP, ID card)
+"""
 from __future__ import annotations
 
-HACKATHON_SAMPLES: list[dict[str, str]] = [
+from pathlib import Path
+from typing import Any
+
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+HACKATHON_SAMPLES: list[dict[str, Any]] = [
     {
         "id": "crossborder-oem-contract",
-        "title": "跨境 OEM 供货与收款合同（中英双语）",
-        "filename": "跨境OEM供货合同-深湾智造xNordlicht.txt",
-        "category": "AI×出海·核心样稿",
-        "description": "深圳智能硬件出海合同：含工厂底价、德国买家税号/IBAN/SWIFT、OA 90天账期、L/C 软条款与欧盟 GDPR 数据出境陷阱",
+        "kind": "pdf",
+        "asset_file": "crossborder-oem-contract-sealed.pdf",
+        "title": "跨境 OEM 合同 PDF（含红章 / 手写签名 / 二维码）",
+        "filename": "跨境OEM供货合同-含红章手写签名.pdf",
+        "category": "PDF 原位脱敏·推荐",
+        "description": "100% 虚构中德双语正式合同 PDF：含红色圆形公章、中英文蓝黑手写签名、查验二维码、工厂底价、IBAN/SWIFT、EU VAT 与 GDPR 服务器 IP",
         "recommended_focus": "审阅这份跨境 OEM 合同里的 OA 90 天账期、信用证软条款、模具知识产权归属及欧盟 GDPR 数据传输风险，给出可直接发给买家的谈判修改建议。",
-        "text": (
-            "CROSS-BORDER OEM SUPPLY & DATA COMPLIANCE AGREEMENT（跨境 OEM 供货协议）\n\n"
-            "合同编号：PO-2026-DE8841\n"
-            "卖方（Supplier）：深圳深湾智造科技有限公司（Shenzhen Shenwan Robotics Co., Ltd.）\n"
-            "卖方地址：深圳市南山区科苑南路3099号\n"
-            "卖方项目负责人：陈启明，联系电话：13800138899，邮箱：qiming.chen@shenwan-example.cn\n"
-            "卖方收款银行账号：6222021001123456789（招商银行深圳南山支行）\n\n"
-            "买方（Buyer）：Nordlicht Robotics GmbH\n"
-            "买方地址：Landsberger Str. 110, Munich, Germany\n"
-            "买方采购总监：Klaus Weber，电话：+49 89 4120 7788，邮箱：klaus.weber@nordlicht-example.de\n"
-            "买方欧盟税号 VAT No.: DE298471653\n"
-            "买方指定结算账户：IBAN DE89 3704 0044 0532 0130 00，SWIFT/BIC: COBADEFFXXX\n\n"
-            "一、报价与结算条款（Pricing & Payment）\n"
-            "1. 出厂底价：FOB Shenzhen USD 42.50/unit（折合人民币306元/台），首批 5,000 台总货值人民币1,530,000元（USD 212,500.00），模具开发费由深圳深湾智造科技有限公司垫付人民币130,000元。\n"
-            "2. 付款方式：20% T/T 预付定金，剩余 80% 货款采用 OA 90 天远期信用证（L/C）结算，且议付单据必须附带由 Klaus Weber 个人亲笔签发的《最终检验放行函（Inspection Certificate）》。\n\n"
-            "二、知识产权与跨境数据合规（IP & GDPR Cross-Border Transfer）\n"
-            "3. 所有基于本订单开发的模具、固件源码及改进专利，无论开发费用由哪方承担，全部归 Nordlicht Robotics GmbH 独占所有，深圳深湾智造科技有限公司不得向任何第三方展示或复用。\n"
-            "4. 设备在欧盟终端运行产生的用户定位与诊断日志（含欧盟消费者手机号与家庭 Wi-Fi MAC），须实时回传至深圳深湾智造科技有限公司内网服务器 192.168.10.25 进行云端 AI 排障；若因此触发 GDPR 监管罚款，全部连带赔偿由卖方承担。\n\n"
-            "三、争议解决\n"
-            "5. 本协议受德国法律管辖，任何争议仅提交慕尼黑地方法院排他审理，陈启明须代表卖方在收到通知后 7 日内提交全部成本明细。"
-        ),
+        "text": "",
     },
     {
         "id": "overseas-rfq-dispute",
+        "kind": "text",
         "title": "海外买家 RFQ 与信用证拒付风险邮件（英文）",
         "filename": "海外买家付款变更与BEC风险邮件-PacificCrest.txt",
         "category": "AI×出海·英文询盘",
@@ -55,29 +50,42 @@ HACKATHON_SAMPLES: list[dict[str, str]] = [
     },
     {
         "id": "legal-nda-case",
+        "kind": "text",
         "title": "涉密技术合作纠纷起诉状（中文法务）",
         "filename": "涉密技术合作起诉状-演示.txt",
-        "category": "中文法务·防开盒",
-        "description": "展示商业引擎 30+ 类中文法务实体识别（案号/律师执业证/身份证/银行卡/金额/机构全简称）+ 防开盒发知乎",
+        "category": "中文法务·全要素",
+        "description": "展示商业引擎 30+ 类中文法务实体识别（案号 / 律师执业证 / 身份证 / 银行卡 / 金额 / 机构全简称）与发知乎前体检去敏",
         "recommended_focus": "核查这份技术服务合同起诉状的管辖权、违约证据链、金额追索与主体表述一致性，给出诉讼补强建议。",
         "text": (
             "民事起诉状\n\n"
             "案号：（2026）粤0305民初12886号\n"
-            "原告：林嘉禾，公民身份号码：110105199003070016，住址：广东省深圳市南山区粤海街道高新南九道45号，联系电话：13900001234，邮箱：linjiahe@example.com。\n"
-            "委托诉讼代理人：周明远，深圳星桥律师事务所律师，律师执业证号：14403201810327645。\n"
-            "被告：杭州云帆智能科技有限公司，统一社会信用代码：91330106MA2H3K5X7R，法定代表人：沈知行，住所地：浙江省杭州市余杭区文一西路969号。\n\n"
+            "原告：深圳市云桥数据科技有限公司（统一社会信用代码：91440300MA5D78219X）\n"
+            "法定代表人：林志远，身份证号：440305198805123418，电话：13700137766\n"
+            "委托诉讼代理人：周明律师（执业证号：14403201810092831），邮箱：zhouming.law@example.cn\n"
+            "住所地：深圳市南山区高新南九道45号\n\n"
+            "被告：上海星澜智能装备有限公司\n"
+            "法定代表人：赵建国，电话：13600136655\n"
+            "收款核对账户：6228480018827364512（中国农业银行上海浦东分行）\n\n"
             "诉讼请求：\n"
-            "1. 判令被告杭州云帆智能科技有限公司向原告林嘉禾支付拖欠的技术咨询服务费人民币286,400元（收款账号：6225880212345678）；\n"
-            "2. 本案诉讼费由云帆公司承担。\n\n"
+            "1. 判令被告支付拖欠的技术服务尾款人民币860,000元及逾期违约金人民币92,400元；\n"
+            "2. 本案诉讼费由被告承担。\n\n"
             "事实与理由：\n"
-            "原告林嘉禾与被告杭州云帆智能科技有限公司签署技术咨询协议。项目交付验收后，云帆公司法定代表人沈知行以内部审批流程未完成为由迟迟未付款。现原告依法向深圳市南山区人民法院提起诉讼，望判如所请。"
+            "双方于2025年11月签署《工业视觉质检算法开发协议》，原告已于2026年3月完成交付并部署至被告内网服务器 10.24.88.16，但被告以内部审批未走完为由长期拖欠尾款。"
         ),
     },
 ]
 
 
-def get_sample(sample_id: str) -> dict[str, str] | None:
+def get_sample(sample_id: str) -> dict[str, Any] | None:
     for item in HACKATHON_SAMPLES:
         if item["id"] == sample_id:
             return item
     return None
+
+
+def sample_pdf_path(sample: dict[str, Any]) -> Path | None:
+    asset = sample.get("asset_file")
+    if not asset:
+        return None
+    path = ASSETS_DIR / str(asset)
+    return path if path.is_file() else None

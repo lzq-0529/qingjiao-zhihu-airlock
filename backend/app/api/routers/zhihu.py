@@ -1,9 +1,12 @@
-"""FastAPI router exposing Zhihu Hackathon S3 Privacy Airlock endpoints."""
+"""FastAPI router exposing Zhihu Hackathon S3 Privacy Airlock, PDF Samples & Pre-publish endpoints."""
 from __future__ import annotations
 
-import re
+import base64
 import secrets
+import tempfile
+import threading
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -14,8 +17,11 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.db import get_db
 from ...core.orm import Document, User, UserRedactionPreference
-from ...domain.models import EntityItem, RedactionMap
+from ...domain.field_registry import SELECTABLE_ENTITY_TYPES
+from ...domain.models import RedactionMap, RegionItem
 from ...domain.redaction_mode import render_text
+from ...formats.pdf.pdf_redact import export_redacted_pdf
+from ...ocr.region_detection import detect_seal_regions
 from ...recognition.redactor import redact_text_with_items
 from ...services import document_service as docs
 from ...services import engine
@@ -28,91 +34,19 @@ from ...zhihu import (
     get_sample,
     get_zhihu_client,
     match_zhihu_pitfalls,
+    run_prepublish_check,
     run_zhida_airlock_audit,
+    sample_pdf_path,
+    supplement_crossborder_entities,
 )
 from ..deps import scoped_user
 
 router = APIRouter(prefix="/api/zhihu", tags=["zhihu"])
 
-# Public ISO cross-border format supplement so bilingual OEM / RFQ samples always redact IBAN/SWIFT/USD/PO/VAT
-_IBAN_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?)(?![A-Z0-9])")
-_SWIFT_RE = re.compile(r"(?i)(?:SWIFT(?:\s*/\s*BIC)?|BIC)\s*(?:Code|码|代码)?\s*[:：#]?\s*([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b")
-_USD_PRICE_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:(?:USD|EUR|GBP|HKD|US\$|€|£)\s*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?(?:\s*/\s*(?:unit|pcs?|set|kg))?)(?![A-Za-z0-9])"
-)
-_TRADE_NO_RE = re.compile(r"(?<![A-Za-z0-9])(?:PO|BL|B/L|INV|AWB)-[A-Z0-9]{2,14}(?:-[A-Z0-9]{2,12})?(?![A-Za-z0-9])")
-_EU_VAT_RE = re.compile(r"(?i)VAT\s*(?:No\.?|ID)?\s*[:：#]?\s*([A-Z]{2}\d{8,12})\b")
-_EN_CORP_RE = re.compile(r"\b([A-Z][A-Za-z0-9&.-]*(?:\s+[A-Z][A-Za-z0-9&.-]*){0,5}\s+(?:GmbH|LLC|Inc\.?|Ltd\.?|Co\.,?\s*Ltd\.?|Corp\.?))\b")
-_EN_NAME_CTX_RE = re.compile(r"(?i)(?:From|To|Dear|采购总监|Director|由)\s*[:：]?\s*([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})\b")
-_INTL_PHONE_RE = re.compile(r"(?<!\w)\+(?:86|852|1|44|49|33|31|65|81|82)(?:[\s-]?\d{1,4})(?:[\s-]?\d{2,5}){2,4}(?!\d)")
-
-_IBAN_LENS = {"DE": 22, "GB": 22, "FR": 27, "NL": 18, "ES": 24, "IT": 27, "BE": 16, "AT": 20, "CH": 21}
-
-
-def _valid_iban(raw: str) -> bool:
-    compact = raw.replace(" ", "").upper()
-    expected = _IBAN_LENS.get(compact[:2])
-    if not expected or len(compact) != expected:
-        return False
-    rearranged = compact[4:] + compact[:4]
-    expanded = "".join(str(ord(ch) - 55) if ch.isalpha() else ch for ch in rearranged)
-    try:
-        return int(expanded) % 97 == 1
-    except ValueError:
-        return False
-
-
-def _supplement_crossborder_entities(text: str, existing_items: list[EntityItem]) -> list[EntityItem]:
-    """Augment China/Global engine detection with ISO cross-border trade fields (IBAN/SWIFT/USD/PO/VAT/EN corp)."""
-    extra: list[EntityItem] = []
-
-    def _add(start: int, end: int, entity_type: str, rule_id: str) -> None:
-        if any(start < e.end and e.start < end for e in existing_items) or any(
-            start < e.end and e.start < end for e in extra
-        ):
-            return
-        snippet = text[start:end]
-        if not snippet.strip():
-            return
-        extra.append(
-            EntityItem(
-                id=f"{entity_type}_XB_{len(extra) + 1:04d}",
-                original_text=snippet,
-                redacted_text="",
-                entity_type=entity_type,
-                source="crossborder-iso",
-                confidence=0.98,
-                start=start,
-                end=end,
-                rule_id=rule_id,
-            )
-        )
-
-    for m in _IBAN_RE.finditer(text):
-        val = m.group(1).strip()
-        if _valid_iban(val):
-            _add(m.start(1), m.start(1) + len(val), "BANK_ACCOUNT", "iso13616_iban")
-    for m in _SWIFT_RE.finditer(text):
-        _add(m.start(1), m.end(1), "BANK_ACCOUNT", "iso9362_swift")
-    for m in _USD_PRICE_RE.finditer(text):
-        val = m.group(0).strip()
-        _add(m.start(), m.start() + len(val), "MONEY", "crossborder_price")
-    for m in _TRADE_NO_RE.finditer(text):
-        _add(m.start(), m.end(), "OTHER_NUMBER", "crossborder_trade_no")
-    for m in _EU_VAT_RE.finditer(text):
-        _add(m.start(1), m.end(1), "TAX_ID", "eu_vat")
-    for m in _EN_CORP_RE.finditer(text):
-        val = m.group(1).strip()
-        _add(m.start(1), m.start(1) + len(val), "ORGANIZATION", "crossborder_en_org")
-    for m in _EN_NAME_CTX_RE.finditer(text):
-        val = m.group(1).strip()
-        if val.lower() not in {"long beach", "quality chargeback", "california prop", "payment term"}:
-            _add(m.start(1), m.start(1) + len(val), "PERSON", "crossborder_en_person")
-    for m in _INTL_PHONE_RE.finditer(text):
-        val = m.group(0).strip()
-        if 9 <= sum(ch.isdigit() for ch in val) <= 15:
-            _add(m.start(), m.start() + len(val), "PHONE", "e164_phone")
-    return extra
+_OAUTH_COOKIE = "zhihu_oauth_sid"
+_OAUTH_SESSIONS: dict[str, dict[str, Any]] = {}
+_PDF_SAMPLE_LOCK = threading.Lock()
+_PDF_SAMPLE_CACHE: dict[str, dict[str, Any]] = {}
 
 
 class AuditPayload(BaseModel):
@@ -134,8 +68,9 @@ class SafePostPayload(BaseModel):
     extra_question: str = Field(default="", max_length=400)
 
 
-_OAUTH_COOKIE = "zhihu_oauth_sid"
-_OAUTH_SESSIONS: dict[str, dict[str, Any]] = {}
+class PrecheckPayload(BaseModel):
+    text: str = Field(default="", max_length=30000)
+    style: Literal["natural", "mask", "placeholder"] = "natural"
 
 
 def _get_oauth_session(request: Request) -> dict[str, Any] | None:
@@ -211,7 +146,10 @@ def zhihu_oauth_callback(
         for old_sid in [k for k, v in _OAUTH_SESSIONS.items() if float(v.get("expires_at") or 0) <= now]:
             _OAUTH_SESSIONS.pop(old_sid, None)
 
-    is_secure = request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+    is_secure = (
+        request.url.scheme == "https"
+        or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+    )
     wants_json = format == "json" or "application/json" in (request.headers.get("accept") or "").lower()
     if wants_json:
         resp: Response = Response(
@@ -219,7 +157,7 @@ def zhihu_oauth_callback(
             media_type="application/json",
         )
     else:
-        resp = RedirectResponse(url="/zhihu-audit?zhihu_oauth=ok", status_code=302)
+        resp = RedirectResponse(url="/chat?zhihu_oauth=ok", status_code=302)
     resp.set_cookie(
         key=_OAUTH_COOKIE,
         value=sid,
@@ -241,12 +179,19 @@ def zhihu_oauth_logout(request: Request, response: Response):
     return {"ok": True}
 
 
+@router.post("/precheck")
+def precheck_publish_text(payload: PrecheckPayload):
+    """Web mirror of the MCP `check_sensitive_info` + `redact_for_publish` tools."""
+    return run_prepublish_check(payload.text, style=payload.style)
+
+
 @router.get("/samples")
 def list_samples():
     return {
         "samples": [
             {
                 "id": s["id"],
+                "kind": s.get("kind", "text"),
                 "title": s["title"],
                 "filename": s["filename"],
                 "category": s["category"],
@@ -258,59 +203,190 @@ def list_samples():
     }
 
 
+def _compute_pdf_sample_bundle(sample_id: str, filename: str, pdf_path: Path) -> dict[str, Any]:
+    """Run QingJiao's full PDF text + cross-border + seal/signature/QR redaction once and cache."""
+    with _PDF_SAMPLE_LOCK:
+        cached = _PDF_SAMPLE_CACHE.get(sample_id)
+        if cached is not None:
+            return cached
+
+    pdf_bytes = pdf_path.read_bytes()
+    file_b64 = base64.b64encode(pdf_bytes).decode("ascii")
+    all_types = list(SELECTABLE_ENTITY_TYPES)
+
+    ingested = docs.ingest_bytes(filename, file_b64)
+    pdf_res = engine.redact_pdf_payload(
+        {
+            "filename": filename,
+            "file_base64": file_b64,
+            "enable_raner": False,
+            "enable_ocr": False,
+            "entity_types": all_types,
+            "redaction_mode": "placeholder",
+            "_defer_export": True,
+        }
+    )
+    source_text = str(pdf_res["source_text"])
+    base_map = RedactionMap.from_dict(pdf_res["redaction_map"])
+    extra_items = supplement_crossborder_entities(source_text, list(base_map.items))
+    if extra_items:
+        merged_items = sorted(
+            [*base_map.items, *extra_items],
+            key=lambda item: (item.start, -(item.end - item.start)),
+        )
+        _, final_map = redact_text_with_items(
+            source_text,
+            merged_items,
+            source_file=filename,
+            entity_types=all_types,
+            pure_model=False,
+        )
+    else:
+        final_map = base_map
+    final_map.redaction_mode = "placeholder"
+    final_map.source_binary_digest = base_map.source_binary_digest
+
+    # Real OpenCV red seal + blue handwritten signature + QR code region detection!
+    region_res = detect_seal_regions(
+        pdf_path,
+        include_seals=True,
+        include_signatures=True,
+        include_qrcodes=True,
+        include_logos=True,
+    )
+    final_map.regions = [
+        RegionItem(
+            id=str(r["id"]),
+            page=int(r["page"]),
+            bbox=tuple(float(v) for v in r["bbox"]),  # type: ignore[arg-type]
+            entity_type=str(r.get("entity_type") or "SEAL"),
+            source=str(r.get("source") or "seal-detector"),
+            confidence=float(r.get("confidence") or 0.9),
+            confirmed=bool(r.get("confirmed", True)),
+            redaction_disabled=bool(r.get("redaction_disabled", False)),
+            action=str(r.get("action") or "black_box"),
+            recognized_text=str(r.get("recognized_text") or ""),
+            model_version=r.get("model_version"),
+            page_width=r.get("page_width"),
+            page_height=r.get("page_height"),
+            coordinate_space=str(r.get("coordinate_space") or "normalized"),
+        )
+        for r in region_res.get("regions", [])
+    ]
+    redacted_text = render_text(source_text, final_map.items, "placeholder")
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_path = Path(tmp_dir) / f"{Path(filename).stem}_已脱敏.pdf"
+        export_redacted_pdf(
+            pdf_path,
+            out_path,
+            final_map,
+            source_text=source_text,
+            mode="placeholder",
+        )
+        redacted_pdf_b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
+
+    source_file = dict(ingested.get("sourceFile") or {})
+    source_file["redactedBase64"] = redacted_pdf_b64
+    source_file["redactedPdf"] = redacted_pdf_b64
+    source_file["redactedName"] = f"{Path(filename).stem}_已脱敏.pdf"
+    source_file["renderedMapRevision"] = final_map.review_revision
+
+    bundle = {
+        "pdf_bytes": pdf_bytes,
+        "sourceText": source_text,
+        "redactedText": redacted_text,
+        "redactionMap": final_map.to_dict(),
+        "redactionHints": pdf_res.get("redaction_hints", []),
+        "sourceFile": source_file,
+    }
+    with _PDF_SAMPLE_LOCK:
+        _PDF_SAMPLE_CACHE[sample_id] = bundle
+    return bundle
+
+
 @router.post("/samples/{sample_id}/load")
 def load_sample_into_workbench(
     sample_id: str,
     db: Session = Depends(get_db),
     user: User = Depends(scoped_user),
 ):
-    """Ingest a 100% fictional S3 Cross-Border sample through Qingjiao's production engine."""
+    """Ingest a 100% fictional S3 PDF/Text sample through QingJiao's full production engine."""
     sample = get_sample(sample_id)
     if sample is None:
-        raise HTTPException(status_code=404, detail="未找到对应的黑客松样稿")
+        raise HTTPException(status_code=404, detail="未找到对应的演示样稿")
 
-    text = sample["text"]
-    filename = sample["filename"]
+    filename = str(sample["filename"])
+
+    # PDF sample with real layout + red seal + handwritten signatures + QR code
+    pdf_path = sample_pdf_path(sample) if sample.get("kind") == "pdf" else None
+    if pdf_path is not None:
+        bundle = _compute_pdf_sample_bundle(sample_id, filename, pdf_path)
+        doc = docs.create_from_upload(db, user, filename, bundle["pdf_bytes"], kind="source")
+        docs.apply_workspace(
+            db,
+            doc,
+            {
+                "name": filename,
+                "sourceMode": "review",
+                "sourceText": bundle["sourceText"],
+                "redactedText": bundle["redactedText"],
+                "redactionMap": bundle["redactionMap"],
+                "redactionHints": bundle["redactionHints"],
+                "sourceFile": dict(bundle["sourceFile"]),
+            },
+        )
+        db.commit()
+        db.refresh(doc)
+        return {
+            "document": docs.to_workbench(doc, views=docs.GRID_VIEW_KEYS),
+            "sample": {
+                "id": sample["id"],
+                "kind": "pdf",
+                "title": sample["title"],
+                "recommended_focus": sample["recommended_focus"],
+            },
+        }
+
+    # Text sample with ALL selectable entity types + cross-border ISO rules
+    text = str(sample["text"])
     doc = docs.create_from_upload(db, user, filename, text.encode("utf-8"), kind="source")
-
     pref = db.get(UserRedactionPreference, user.id)
     enable_raner = bool(pref.enable_raner) if pref is not None else False
-    sample_entity_types = [
-        "PERSON", "ORGANIZATION", "ORGANIZATION_SHORT", "ADDRESS", "PHONE", "EMAIL",
-        "ID_CARD", "BANK_ACCOUNT", "CASE_NUMBER", "USCC", "LAWYER_LICENSE",
-        "OTHER_NUMBER", "TAX_ID", "MONEY", "IP",
-    ]
+    all_types = list(SELECTABLE_ENTITY_TYPES)
     try:
         redacted = engine.redact_text_payload(
             {
                 "text": text,
                 "source_file": filename,
                 "enable_raner": enable_raner,
-                "entity_types": sample_entity_types,
+                "entity_types": all_types,
                 "mode": "placeholder",
             }
         )
     except Exception:
-        # Fallback cleanly to deterministic rule engine if local NER weights aren't downloaded yet
         redacted = engine.redact_text_payload(
             {
                 "text": text,
                 "source_file": filename,
                 "enable_raner": False,
-                "entity_types": sample_entity_types,
+                "entity_types": all_types,
                 "mode": "placeholder",
             }
         )
 
     base_map = RedactionMap.from_dict(redacted["redaction_map"])
-    extra_items = _supplement_crossborder_entities(text, list(base_map.items))
+    extra_items = supplement_crossborder_entities(text, list(base_map.items))
     if extra_items:
-        merged_items = sorted([*base_map.items, *extra_items], key=lambda item: (item.start, -(item.end - item.start)))
-        redacted_text, final_map = redact_text_with_items(
+        merged_items = sorted(
+            [*base_map.items, *extra_items],
+            key=lambda item: (item.start, -(item.end - item.start)),
+        )
+        _, final_map = redact_text_with_items(
             text,
             merged_items,
             source_file=filename,
-            entity_types=sample_entity_types,
+            entity_types=all_types,
             pure_model=False,
         )
         final_map.redaction_mode = "placeholder"
@@ -322,6 +398,7 @@ def load_sample_into_workbench(
         doc,
         {
             "name": filename,
+            "sourceMode": "review",
             "sourceText": text,
             "redactedText": redacted["redacted_text"],
             "redactionMap": redacted["redaction_map"],
@@ -334,6 +411,7 @@ def load_sample_into_workbench(
         "document": docs.to_workbench(doc, views=docs.GRID_VIEW_KEYS),
         "sample": {
             "id": sample["id"],
+            "kind": "text",
             "title": sample["title"],
             "recommended_focus": sample["recommended_focus"],
         },

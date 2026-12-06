@@ -21,7 +21,7 @@ from ...core.orm import (
     UserRedactionPreference,
     WhitelistEntry,
 )
-from ...domain.field_registry import DEFAULT_PERSONAL_ENTITY_TYPES
+from ...domain.field_registry import DEFAULT_PERSONAL_ENTITY_TYPES, SELECTABLE_ENTITY_TYPES
 from ...domain.redaction_config import (
     compact_whitelist_value,
     normalize_whitelist_value,
@@ -123,7 +123,7 @@ def _preferences_public(row: UserRedactionPreference | None) -> dict:
     if row is None:
         return {
             "configured": False,
-            "default_entity_types": list(DEFAULT_PERSONAL_ENTITY_TYPES),
+            "default_entity_types": list(SELECTABLE_ENTITY_TYPES),
             "default_extra_rule_ids": [],
             "enable_raner": True,
             "enable_ocr": True,

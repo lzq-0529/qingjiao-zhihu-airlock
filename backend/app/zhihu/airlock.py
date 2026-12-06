@@ -378,11 +378,21 @@ def run_zhida_airlock_audit(
         }
     else:
         restored = restore_text(redacted_reply, redaction_map)
+        restored_values = sorted(
+            {
+                original.strip()
+                for placeholder, original in mapping.items()
+                if placeholder in redacted_reply and len(original.strip()) >= 2
+            },
+            key=len,
+            reverse=True,
+        )
         restore_result = {
             "ok": True,
             "restored_text": restored,
             "replaced_count": int(status["applied_count"]),
             "unmatched_placeholders": [],
+            "restored_values": restored_values,
             "error": None,
         }
 

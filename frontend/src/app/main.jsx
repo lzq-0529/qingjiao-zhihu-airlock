@@ -79,6 +79,7 @@ function App() {
                 <Route path="zhihu-pitfalls" element={null} />
                 <Route path="zhihu-post" element={null} />
                 <Route path="chat" element={null} />
+                <Route path="mcp-hub" element={null} />
                 <Route path="settings" element={null} />
               </Route>
               <Route path="*" element={<HomeRedirect />} />
