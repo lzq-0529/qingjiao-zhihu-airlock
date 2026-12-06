@@ -1,0 +1,443 @@
+/* Shared UI primitives: dialog, toast, keyboard hints.
+   Selectors are doubled up (.ui-dialog .x) so they win over the global button rules in
+   styles.css regardless of which stylesheet is bundled first. */
+
+/* ---- Dialog ---- */
+
+.ui-dialog {
+  width: min(var(--ui-dialog-width, 440px), calc(100vw - 32px));
+  max-height: min(88vh, 760px);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  overflow: auto;
+}
+
+.ui-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.ui-dialog[open] {
+  animation: ui-dialog-in 140ms ease-out;
+}
+
+.ui-dialog[open]::backdrop {
+  animation: ui-fade-in 140ms ease-out;
+}
+
+.ui-dialog-body {
+  display: grid;
+  gap: 14px;
+  padding: 20px 20px 16px;
+}
+
+.ui-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ui-dialog-head > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.ui-dialog-head strong {
+  display: block;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.ui-dialog-message {
+  margin: 4px 0 0;
+  color: var(--muted-strong);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+.ui-dialog-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+}
+
+.ui-dialog-icon.tone-danger {
+  color: var(--red);
+  background: var(--red-soft);
+  border-color: #fecaca;
+}
+
+.ui-dialog-icon.tone-warning {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: #fde68a;
+}
+
+.ui-dialog-details {
+  margin: 0;
+  padding: 10px 12px 10px 28px;
+  display: grid;
+  gap: 4px;
+  border-radius: var(--radius-md);
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  color: var(--muted-strong);
+  font-size: 13px;
+}
+
+.ui-dialog .ui-dialog-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  background: var(--surface-strong);
+  box-shadow: none;
+}
+
+.ui-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.ui-dialog .ui-dialog-actions button {
+  min-width: 88px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ui-dialog .ui-dialog-actions .ui-btn-primary {
+  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.ui-dialog .ui-dialog-actions .ui-btn-primary:hover {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+}
+
+.ui-dialog .ui-dialog-actions .ui-btn-danger {
+  color: #fff;
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.ui-dialog .ui-dialog-actions .ui-btn-danger:hover {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+/* ---- Toast ---- */
+
+.ui-toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  z-index: 1500;
+  display: grid;
+  gap: 8px;
+  width: min(580px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.ui-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px 8px 14px;
+  border-radius: var(--radius-lg);
+  background: #1f2937;
+  color: #f9fafb;
+  font-size: 13.5px;
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  animation: ui-toast-in 160ms ease-out;
+}
+
+.ui-toast-icon {
+  flex: none;
+  color: #cbd5e1;
+}
+
+.ui-toast-icon.is-spin {
+  color: #60a5fa;
+  animation: ui-toast-spin 0.9s linear infinite;
+}
+
+@keyframes ui-toast-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ui-toast.tone-success .ui-toast-icon {
+  color: #86efac;
+}
+
+.ui-toast.tone-warning .ui-toast-icon {
+  color: #fcd34d;
+}
+
+/* 白名单软提示：白底深字 */
+.ui-toast.tone-whitelist {
+  background: #ffffff;
+  color: #1e293b;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+
+.ui-toast.tone-whitelist .ui-toast-icon {
+  color: #1e293b;
+}
+
+.ui-toast.tone-whitelist .ui-toast-action {
+  background: #f1f5f9;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+}
+
+.ui-toast.tone-whitelist .ui-toast-action:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.ui-toast.tone-whitelist .ui-toast-close {
+  color: #64748b;
+}
+
+.ui-toast.tone-whitelist .ui-toast-close:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+/* 黑名单软提示：深炭灰底白字 */
+.ui-toast.tone-blacklist {
+  background: #334155;
+  color: #ffffff;
+  border: 1.5px solid #475569;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
+}
+
+.ui-toast.tone-blacklist .ui-toast-icon {
+  color: #ffffff;
+}
+
+.ui-toast.tone-blacklist .ui-toast-action {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.ui-toast.tone-blacklist .ui-toast-action:hover {
+  background: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+
+.ui-toast.tone-blacklist .ui-toast-close {
+  color: #cbd5e1;
+}
+
+.ui-toast.tone-blacklist .ui-toast-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.ui-toast-message {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ui-toast .ui-toast-action {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.14);
+  color: #e5e7eb;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.ui-toast .ui-toast-action:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.ui-toast .ui-toast-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #9ca3af;
+  box-shadow: none;
+}
+
+.ui-toast .ui-toast-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+/* ---- Keyboard hints ---- */
+
+.ui-kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-strong);
+  color: var(--muted-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.ui-kbd-or {
+  margin: 0 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ui-shortcut-group h3 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.ui-shortcut-group dl {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.ui-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ui-shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.ui-shortcut-row dt {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.ui-shortcut-row dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  text-align: right;
+}
+
+/* ---- Compact Soft Tooltip ---- */
+
+.ui-tooltip {
+  position: fixed;
+  z-index: 1400;
+  max-width: min(360px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(24, 24, 27, 0.92);
+  backdrop-filter: blur(6px);
+  color: #f4f4f5;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.42;
+  letter-spacing: 0.01em;
+  white-space: pre-line;
+  word-break: break-all;
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.16),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transform: translateY(2px) scale(0.98);
+  transition: opacity 110ms ease-out, transform 110ms ease-out;
+}
+
+.ui-tooltip.is-ready {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---- Motion ---- */
+
+@keyframes ui-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog[open],
+  .ui-dialog[open]::backdrop,
+  .ui-toast {
+    animation: none;
+  }
+}

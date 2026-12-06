@@ -1,0 +1,9 @@
+torch==2.11.0
+modelscope==1.36.3
+transformers==4.51.3
+gliner2[local]==2.0.0
+addict==2.4.0
+datasets==4.8.5
+pillow==12.2.0
+simplejson==4.1.1
+sortedcontainers==2.4.0

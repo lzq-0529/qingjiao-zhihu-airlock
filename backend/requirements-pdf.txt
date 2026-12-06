@@ -1,0 +1,18 @@
+# Optional: scanned/image PDF rendering + OCR and enhanced PDF layout extraction.
+# Text-layer PDFs already work with the default requirements. Install this file
+# into backend/.venv only when OCR or enhanced PDF layout extraction is needed:
+#   .venv/bin/pip install -r requirements-pdf.txt
+#
+# PyMuPDF (fitz) is AGPL-3.0. For commercial redistribution, consider
+# replacing page rendering with pdf2image + poppler (MIT).
+
+PyMuPDF>=1.24
+PyMuPDF4LLM==1.27.2.3
+# Offline Chinese OCR with per-character boxes (PP-OCRv6 via ONNX). Preferred
+# for scanned-PDF sandwich redaction; paddleocr remains available as a fallback.
+rapidocr>=3.0
+onnxruntime>=1.16
+# paddlepaddle ships no Intel-macOS wheel after 3.0.0.
+paddlepaddle==3.3.0; sys_platform != "darwin" or platform_machine != "x86_64"
+paddlepaddle==3.0.0; sys_platform == "darwin" and platform_machine == "x86_64"
+paddleocr==3.5.0

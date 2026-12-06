@@ -1,0 +1,4 @@
+# Experimental recognizers and evaluation-only dependencies.
+# These are not required for the default local redaction workflow.
+
+gliner==0.2.26

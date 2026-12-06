@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Office 原件预览</title>
+    <style>
+      html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #fff; }
+      #editor-host { width: 100%; height: 100%; }
+      #loading, #error {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        padding: 24px; text-align: center; background: #fff; z-index: 10;
+        font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      #error { color: #b91c1c; white-space: pre-wrap; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="loading">正在启动浏览器 Office 引擎…</div>
+      <div id="error" class="hidden"></div>
+      <div id="editor-host"></div>
+    </div>
+    <script>
+      (function () {
+        var lang = new URLSearchParams(location.search).get("lang") || "";
+        if (!lang) {
+          try {
+            if (window.parent && window.parent !== window) lang = window.parent.document.documentElement.lang || "";
+          } catch (_) {}
+        }
+        if (/^en\b/i.test(lang)) {
+          document.documentElement.lang = "en";
+          document.title = "Office Original Preview";
+          var loading = document.getElementById("loading");
+          if (loading) loading.textContent = "Starting browser Office engine…";
+        }
+      })();
+    </script>
+    <script type="module" src="./runtime.js?v=web-word-position-20261124"></script>
+  </body>
+</html>
