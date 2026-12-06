@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import copy
+from datetime import datetime, timedelta, timezone
 import secrets
 import tempfile
 import threading
@@ -18,6 +20,7 @@ from sqlalchemy.orm import Session, joinedload
 from ...core.db import get_db
 from ...core.orm import Document, User, UserRedactionPreference
 from ...domain.field_registry import SELECTABLE_ENTITY_TYPES
+from ...domain.lexicon import LocalLexicon, bind_lexicon, reset_lexicon
 from ...domain.models import RedactionMap, RegionItem
 from ...domain.redaction_mode import FILENAME_SUFFIX, normalize_mode, render_text
 from ...formats.pdf.pdf_redact import export_redacted_pdf
@@ -48,6 +51,8 @@ _OAUTH_COOKIE = "zhihu_oauth_sid"
 _OAUTH_SESSIONS: dict[str, dict[str, Any]] = {}
 _PDF_REGIONS_LOCK = threading.Lock()
 _PDF_REGIONS_CACHE: dict[str, list[dict[str, Any]]] = {}
+_PRECOMPUTED_LOCK = threading.Lock()
+_PRECOMPUTED_BUNDLES: list[dict[str, Any]] | None = None
 
 
 class AuditPayload(BaseModel):
@@ -480,6 +485,161 @@ def _compute_office_sample_bundle(
         "redactionHints": hints,
         "sourceFile": source_file,
     }
+
+
+def _compute_text_sample_bundle(
+    filename: str,
+    text: str,
+    *,
+    redaction_mode: str = "asterisk",
+    enable_raner: bool = False,
+) -> dict[str, Any]:
+    mode = normalize_mode(redaction_mode)
+    all_types = list(SELECTABLE_ENTITY_TYPES)
+    try:
+        redacted = engine.redact_text_payload(
+            {
+                "text": text,
+                "source_file": filename,
+                "enable_raner": enable_raner,
+                "entity_types": all_types,
+                "redaction_mode": mode,
+            }
+        )
+    except Exception:
+        redacted = engine.redact_text_payload(
+            {
+                "text": text,
+                "source_file": filename,
+                "enable_raner": False,
+                "entity_types": all_types,
+                "redaction_mode": mode,
+            }
+        )
+    base_map = RedactionMap.from_dict(redacted["redaction_map"])
+    final_map = _finalize_merged_map(
+        text,
+        base_map,
+        filename=filename,
+        all_types=all_types,
+        redaction_mode=mode,
+    )
+    return {
+        "raw_bytes": text.encode("utf-8"),
+        "sourceText": text,
+        "redactedText": render_text(text, final_map.items, mode),
+        "redactionMap": final_map.to_dict(),
+        "redactionHints": redacted.get("redaction_hints", []),
+        "sourceFile": None,
+    }
+
+
+class _TemplateLexicon(LocalLexicon):
+    """Shared in-memory lexicon for precomputing all 5 demo bundles without per-doc clear under SZZZ_LEXICON_ISOLATE=1."""
+
+
+def _get_precomputed_sample_bundles() -> list[dict[str, Any]]:
+    """Compute & cache all 5 static demo samples once inside a clean template lexicon (<50ms per guest)."""
+    global _PRECOMPUTED_BUNDLES
+    with _PRECOMPUTED_LOCK:
+        if _PRECOMPUTED_BUNDLES is not None:
+            return _PRECOMPUTED_BUNDLES
+        bundles: list[dict[str, Any]] = []
+        with tempfile.TemporaryDirectory(prefix="qingjiao-sample-lex-") as tmp_dir:
+            tpl_lex = _TemplateLexicon(path=Path(tmp_dir) / "lexicon.json")
+            tok = bind_lexicon(tpl_lex)
+            try:
+                for sample in HACKATHON_SAMPLES:
+                    sid = str(sample["id"])
+                    filename = str(sample["filename"])
+                    kind = str(sample.get("kind") or "text")
+                    mode = normalize_mode(sample.get("redaction_mode"))
+                    asset_path = sample_pdf_path(sample) if kind in ("pdf", "docx", "xlsx", "pptx") else None
+                    if kind == "pdf" and asset_path is not None:
+                        bundle = _compute_pdf_sample_bundle(sid, filename, asset_path, redaction_mode=mode)
+                        raw_bytes = bundle["pdf_bytes"]
+                    elif kind in ("docx", "xlsx", "pptx") and asset_path is not None:
+                        bundle = _compute_office_sample_bundle(sid, kind, filename, asset_path, redaction_mode=mode)
+                        raw_bytes = bundle["raw_bytes"]
+                    else:
+                        bundle = _compute_text_sample_bundle(filename, str(sample["text"]), redaction_mode=mode)
+                        raw_bytes = bundle["raw_bytes"]
+                    bundles.append(
+                        {
+                            "sample": sample,
+                            "kind": kind,
+                            "filename": filename,
+                            "redaction_mode": mode,
+                            "raw_bytes": raw_bytes,
+                            "sourceText": bundle["sourceText"],
+                            "redactedText": bundle["redactedText"],
+                            "redactionMap": bundle["redactionMap"],
+                            "redactionHints": bundle["redactionHints"],
+                            "sourceFile": bundle.get("sourceFile"),
+                        }
+                    )
+            finally:
+                reset_lexicon(tok)
+        _PRECOMPUTED_BUNDLES = bundles
+        return _PRECOMPUTED_BUNDLES
+
+
+@router.post("/samples/preload-all")
+def preload_all_samples_into_workbench(
+    db: Session = Depends(get_db),
+    user: User = Depends(scoped_user),
+):
+    """Idempotently preload all 5 already-redacted demo samples (PDF/Word/Excel/PPT/TXT) on first visit."""
+    with user_lexicon_scope(db, user.id) as user_lex:
+        existing = (
+            db.scalars(
+                select(Document)
+                .where(Document.user_id == user.id, Document.kind != "restored")
+                .order_by(Document.updated_at.desc())
+            )
+            .all()
+        )
+        if existing:
+            return {
+                "preloaded": False,
+                "count": len(existing),
+                "primary_document_id": existing[0].id,
+                "recommended_focus": HACKATHON_SAMPLES[0]["recommended_focus"],
+            }
+
+        bundles = _get_precomputed_sample_bundles()
+        # Insert in reverse order with monotonically increasing timestamps so PDF (index 0)
+        # sits at #1 in updated_at DESC order and opens selected by default!
+        base_ts = datetime.now(timezone.utc) - timedelta(seconds=len(bundles) + 2)
+        created_docs: list[Document] = []
+        for idx, entry in enumerate(reversed(bundles)):
+            filename = entry["filename"]
+            doc = docs.create_from_upload(db, user, filename, entry["raw_bytes"], kind="source")
+            payload: dict[str, Any] = {
+                "name": filename,
+                "sourceMode": "review",
+                "sourceText": entry["sourceText"],
+                "redactedText": entry["redactedText"],
+                "redactionMap": copy.deepcopy(entry["redactionMap"]),
+                "redactionHints": copy.deepcopy(entry["redactionHints"]),
+            }
+            if entry["sourceFile"] is not None:
+                payload["sourceFile"] = copy.deepcopy(entry["sourceFile"])
+            docs.apply_workspace(db, doc, payload)
+            ts = base_ts + timedelta(seconds=idx + 1)
+            doc.created_at = ts
+            doc.updated_at = ts
+            user_lex.remember_items(RedactionMap.from_dict(entry["redactionMap"]).items)
+            created_docs.append(doc)
+
+        db.commit()
+        primary = created_docs[-1]
+        return {
+            "preloaded": True,
+            "count": len(created_docs),
+            "primary_document_id": primary.id,
+            "recommended_focus": HACKATHON_SAMPLES[0]["recommended_focus"],
+        }
 
 
 @router.post("/samples/{sample_id}/load")

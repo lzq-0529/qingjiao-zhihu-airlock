@@ -114,15 +114,14 @@ function HighlightedMarkdown({ content, terms, highlightKind }) {
 
 export function ZhihuAirlockPage({
   isActive = true,
-  samples = [],
   zhihuStatus = null,
   preferredDocId = "",
   preferredFocus = "",
   onSelectDocId,
-  onLoadSample,
+  onRestoreSamples,
   onGoRedact,
   onAuditBgChange,
-  loadingSampleId = "",
+  restoringSamples = false,
 }) {
   const [docs, setDocs] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(true);
@@ -360,7 +359,7 @@ export function ZhihuAirlockPage({
         <div className="zhihu-rail-list">
           {docs.length === 0 && !loadingDocs ? (
             <div className="zhihu-rail-empty">
-              暂无已脱敏文件。可在下方直接载入示例合同，或去「文件脱敏」上传您自己的文件。
+              暂无已脱敏文件。可去「文件脱敏」上传您自己的文件，或一键恢复 5 份默认演示示例。
             </div>
           ) : (
             docs.map((doc) => {
@@ -388,25 +387,6 @@ export function ZhihuAirlockPage({
             })
           )}
         </div>
-
-        <div className="zhihu-rail-samples">
-          <div className="zhihu-rail-subhead">
-            <Sparkles size={13} />
-            <span>换一份示例合同</span>
-          </div>
-          {samples.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className="zhihu-mini-sample"
-              disabled={Boolean(loadingSampleId)}
-              onClick={() => onLoadSample?.(s.id)}
-            >
-              <span className="zhihu-sample-badge">{s.category}</span>
-              <strong>{s.title}</strong>
-            </button>
-          ))}
-        </div>
       </aside>
 
       {/* Main unified canvas */}
@@ -426,22 +406,26 @@ export function ZhihuAirlockPage({
             <div className="zhihu-empty-kicker">本地先脱敏 · 再问知乎直答</div>
             <h2>先选一份已脱敏的文件，即可开始安全审单</h2>
             <p>
-              您可以在「文件脱敏」上传自己的 Word / PDF / Excel / 扫描合同，或点下方一键载入虚构外贸合同示例。
+              您可以在「文件脱敏」上传自己的 PDF / Word / Excel / PPT / TXT 文件，或一键恢复 5 份已脱敏的多格式演示示例。
               所有客户名、底价、账号都会留在本地，不会发给云端 AI。
             </p>
             <div className="zhihu-empty-actions">
-              {samples.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className="primary-action"
-                  disabled={Boolean(loadingSampleId)}
-                  onClick={() => onLoadSample?.(s.id)}
-                >
-                  <Sparkles size={14} />
-                  <span>{loadingSampleId === s.id ? "载入中…" : s.title}</span>
-                </button>
-              ))}
+              <button
+                type="button"
+                className="primary-action"
+                disabled={restoringSamples}
+                onClick={async () => {
+                  await onRestoreSamples?.();
+                  fetchDocs();
+                }}
+              >
+                <Sparkles size={14} />
+                <span>{restoringSamples ? "正在加载示例…" : "恢复 5 份默认演示示例"}</span>
+              </button>
+              <button type="button" className="zhihu-btn-secondary" onClick={onGoRedact}>
+                <Upload size={14} />
+                <span>去上传新文件</span>
+              </button>
             </div>
           </section>
         ) : (

@@ -364,6 +364,27 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
             self.assertEqual(audit["outbound_audit"]["leaked_count"], 0)
             self.assertTrue(audit["restore_result"]["ok"], f"{sample_id} restore failed")
 
+    def test_preload_all_samples_idempotent_order_and_ready(self) -> None:
+        self.assertEqual(self.client.post("/api/auth/guest").status_code, 200)
+        first = self.client.post("/api/zhihu/samples/preload-all")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertTrue(first.json()["preloaded"])
+        self.assertEqual(first.json()["count"], 5)
+
+        # Calling a second time must be idempotent (zero duplicates)
+        second = self.client.post("/api/zhihu/samples/preload-all")
+        self.assertEqual(second.status_code, 200)
+        self.assertFalse(second.json()["preloaded"])
+        self.assertEqual(second.json()["count"], 5)
+
+        docs_list = self.client.get("/api/zhihu/documents").json()["documents"]
+        self.assertEqual(len(docs_list), 5)
+        self.assertTrue(all(d["name"].startswith("示例-") for d in docs_list))
+        self.assertTrue(all(d["ready_for_airlock"] for d in docs_list))
+        # Flagship PDF must sit first (selected by default)
+        self.assertIn("PDF涂黑", docs_list[0]["name"])
+        self.assertEqual(docs_list[0]["id"], first.json()["primary_document_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

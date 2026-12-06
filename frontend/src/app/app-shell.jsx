@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { ChevronDown, Globe, LogOut, ShieldCheck, Sparkles } from "lucide-react";
+import { Globe, LogOut, ShieldCheck } from "lucide-react";
 import { LoginPage } from "../pages/login";
 import { AccountGateProvider } from "./account-gate";
 import { getJson, postJson } from "./api";
@@ -14,6 +14,9 @@ import { McpPrecheckPage } from "../pages/mcp-precheck";
 import { WorkbenchActivityProvider, useWorkbenchActivity } from "../features/workbench/workbench-activity";
 import { QueueNavHint } from "../features/documents/file-queue";
 import { resetDocumentLibrary } from "../features/documents/document-library";
+
+// Module-level guard prevents duplicate preload calls across route redirects or remounts
+const _preloadedUsers = new Set();
 
 export function AppShell() {
   return (
@@ -37,17 +40,13 @@ function ShellFrame() {
   const isPersonalSettings = location.pathname.startsWith("/settings");
   const isRedact = !isZhihu && !isMcp && !isPersonalSettings;
 
-  const [samples, setSamples] = useState([]);
   const [zhihuStatus, setZhihuStatus] = useState(null);
-  const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
-  const [loadingSampleId, setLoadingSampleId] = useState("");
+  const [preloadingSamples, setPreloadingSamples] = useState(false);
   const [workbenchKey, setWorkbenchKey] = useState(0);
   const [selectedDocId, setSelectedDocId] = useState("");
   const [selectedFocus, setSelectedFocus] = useState("");
   const [shellToast, setShellToast] = useState("");
   const [zhihuAuditBg, setZhihuAuditBg] = useState({ running: false, elapsed: 0, unreadDone: false });
-  const menuRef = useRef(null);
-  const bootstrappedUserRef = useRef("");
 
   const notify = useCallback((msg) => {
     setShellToast(msg);
@@ -64,9 +63,6 @@ function ShellFrame() {
   }, [location.search]);
 
   useEffect(() => {
-    getJson("/api/zhihu/samples")
-      .then((data) => setSamples(data?.samples || []))
-      .catch(() => {});
     getJson("/api/zhihu/status")
       .then((data) => {
         setZhihuStatus(data || null);
@@ -78,46 +74,54 @@ function ShellFrame() {
       .catch(() => {});
   }, [notify]);
 
-  // On a brand-new empty session, preload the cross-border OEM contract with highlights ready
-  // so first-time visitors see real entity highlighting and can click "发给知乎直答" immediately.
-  useEffect(() => {
-    if (!user?.id || bootstrappedUserRef.current === user.id) return;
-    bootstrappedUserRef.current = user.id;
-    let cancelled = false;
-    getJson("/api/zhihu/documents")
-      .then(async (data) => {
-        if (cancelled) return;
-        const existing = data?.documents || [];
-        if (existing.length > 0) {
-          setSelectedDocId((prev) => prev || existing[0].id);
-          return;
-        }
-        const loaded = await postJson("/api/zhihu/samples/crossborder-oem-contract/load", {});
-        if (cancelled) return;
+  const handlePreloadAllSamples = useCallback(async () => {
+    setPreloadingSamples(true);
+    try {
+      const res = await postJson("/api/zhihu/samples/preload-all", {});
+      if (res?.preloaded) {
         resetDocumentLibrary();
         setWorkbenchKey((k) => k + 1);
-        if (loaded?.document?.id) {
-          setSelectedDocId(loaded.document.id);
+      }
+      if (res?.primary_document_id) {
+        setSelectedDocId((prev) => prev || res.primary_document_id);
+      }
+      if (res?.recommended_focus) {
+        setSelectedFocus((prev) => prev || res.recommended_focus);
+      }
+    } catch (err) {
+      notify(`加载默认示例失败：${err?.message || "请重试"}`);
+    } finally {
+      setPreloadingSamples(false);
+    }
+  }, [notify]);
+
+  // On a brand-new empty session, automatically preload all 5 already-redacted demo files
+  // (PDF/PPT blackout, Word/Excel placeholder, TXT asterisk) right into the file list.
+  useEffect(() => {
+    if (!user?.id || _preloadedUsers.has(user.id)) return;
+    _preloadedUsers.add(user.id);
+    let cancelled = false;
+    postJson("/api/zhihu/samples/preload-all", {})
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.preloaded) {
+          resetDocumentLibrary();
+          setWorkbenchKey((k) => k + 1);
         }
-        if (loaded?.sample?.recommended_focus) {
-          setSelectedFocus(loaded.sample.recommended_focus);
+        if (res?.primary_document_id) {
+          setSelectedDocId((prev) => prev || res.primary_document_id);
+        }
+        if (res?.recommended_focus) {
+          setSelectedFocus((prev) => prev || res.recommended_focus);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        _preloadedUsers.delete(user.id);
+      });
     return () => {
       cancelled = true;
     };
   }, [user?.id]);
-
-  useEffect(() => {
-    function onDocClick(event) {
-      if (menuRef.current && !menuRef.current.contains(event.target)) {
-        setSampleMenuOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
 
   useEffect(() => {
     if (isZhihu && zhihuAuditBg.unreadDone) {
@@ -151,37 +155,6 @@ function ShellFrame() {
     document.title = `${section} · 青椒智能脱敏：外贸涉密审单与合规出海AI`;
   }, [isZhihu, isMcp, isPersonalSettings]);
 
-  const handleLoadSample = useCallback(
-    async (sampleId, { targetRoute = "/redact" } = {}) => {
-      setLoadingSampleId(sampleId);
-      setSampleMenuOpen(false);
-      try {
-        const res = await postJson(`/api/zhihu/samples/${encodeURIComponent(sampleId)}/load`, {});
-        resetDocumentLibrary();
-        setWorkbenchKey((k) => k + 1);
-        if (res?.document?.id) {
-          setSelectedDocId(res.document.id);
-        }
-        if (res?.sample?.recommended_focus) {
-          setSelectedFocus(res.sample.recommended_focus);
-        }
-        notify(`已载入并脱敏：${res?.sample?.title || "示例文件"}`);
-        if (targetRoute) {
-          const dest =
-            targetRoute === "/redact" && res?.document?.id
-              ? `/redact?doc=${encodeURIComponent(res.document.id)}`
-              : targetRoute;
-          navigate(dest);
-        }
-      } catch (err) {
-        notify(`载入示例失败：${err?.message || "请重试"}`);
-      } finally {
-        setLoadingSampleId("");
-      }
-    },
-    [navigate, notify]
-  );
-
   if (location.pathname === "/") {
     return <Navigate to="/redact" replace />;
   }
@@ -201,41 +174,6 @@ function ShellFrame() {
           <WorkspaceNav zhihuAuditBg={zhihuAuditBg} />
 
           <div className="app-user">
-            <div className="zhihu-sample-dropdown" ref={menuRef}>
-              <button
-                type="button"
-                className="primary-action zhihu-top-cta"
-                disabled={Boolean(loadingSampleId)}
-                onClick={() => setSampleMenuOpen((v) => !v)}
-              >
-                <Sparkles size={14} />
-                <span>{loadingSampleId ? "载入中…" : "示例合同"}</span>
-                <ChevronDown size={14} />
-              </button>
-              {sampleMenuOpen && (
-                <div className="zhihu-sample-menu">
-                  <div className="zhihu-sample-menu-head">
-                    <strong>五格式 × 三模式演示示例（涂黑 / 占位符 / 星号）</strong>
-                    <span>PDF/PPT 默认涂黑 · Word/Excel 默认占位符 · TXT 默认星号，均零漏遮且支持直达知乎直答审单</span>
-                  </div>
-                  {samples.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className="zhihu-sample-menu-item"
-                      onClick={() => handleLoadSample(s.id, { targetRoute: isZhihu ? "/chat" : "/redact" })}
-                    >
-                      <div className="zhihu-sample-item-top">
-                        <span className="zhihu-sample-badge">{s.category}</span>
-                        <strong>{s.title}</strong>
-                      </div>
-                      <p>{s.description}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <span
               className={`zhihu-live-dot ${zhihuStatus?.mode === "live" ? "is-live" : ""}`}
               title={zhihuStatus?.hint || ""}
@@ -295,15 +233,14 @@ function ShellFrame() {
           <div className={`workspace-keep ${isZhihu ? "is-active" : "is-idle"}`} aria-hidden={!isZhihu}>
             <ZhihuAirlockPage
               isActive={isZhihu}
-              samples={samples}
               zhihuStatus={zhihuStatus}
               preferredDocId={selectedDocId}
               preferredFocus={selectedFocus}
               onSelectDocId={setSelectedDocId}
-              onLoadSample={(id) => handleLoadSample(id, { targetRoute: "/chat" })}
+              onRestoreSamples={handlePreloadAllSamples}
               onGoRedact={() => navigate("/redact")}
               onAuditBgChange={handleAuditBgChange}
-              loadingSampleId={loadingSampleId}
+              restoringSamples={preloadingSamples}
             />
           </div>
           <div className={`workspace-keep ${isMcp ? "is-active" : "is-idle"}`} aria-hidden={!isMcp}>
