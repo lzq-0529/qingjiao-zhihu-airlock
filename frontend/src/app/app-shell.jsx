@@ -167,7 +167,11 @@ function ShellFrame() {
         }
         notify(`已载入并脱敏：${res?.sample?.title || "示例文件"}`);
         if (targetRoute) {
-          navigate(targetRoute);
+          const dest =
+            targetRoute === "/redact" && res?.document?.id
+              ? `/redact?doc=${encodeURIComponent(res.document.id)}`
+              : targetRoute;
+          navigate(dest);
         }
       } catch (err) {
         notify(`载入示例失败：${err?.message || "请重试"}`);
