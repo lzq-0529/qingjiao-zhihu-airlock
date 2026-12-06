@@ -132,10 +132,10 @@ class SafePostPayload(BaseModel):
 
 
 @router.get("/status")
-def zhihu_status():
+def zhihu_status(include_quota: bool = Query(default=False)):
     oauth_cfg = get_oauth_config()
     return {
-        **get_zhihu_client().status(),
+        **get_zhihu_client().status(include_quota=include_quota),
         "oauth_configured": oauth_cfg.configured,
         "oauth_redirect_uri": oauth_cfg.redirect_uri,
     }
@@ -153,12 +153,18 @@ def zhihu_oauth_login():
 
 
 @router.get("/oauth/callback")
-def zhihu_oauth_callback(authorization_code: str = Query(..., min_length=1)):
+def zhihu_oauth_callback(
+    authorization_code: str | None = Query(default=None),
+    code: str | None = Query(default=None),
+):
+    auth_code = (authorization_code or code or "").strip()
+    if not auth_code:
+        raise HTTPException(status_code=422, detail="缺少知乎 OAuth 授权码（authorization_code / code）")
     oauth_cfg = get_oauth_config()
     if not oauth_cfg.configured:
         return {"ok": False, "detail": "收到知乎 OAuth 授权码，但服务端未配置 app_id/app_key。"}
     try:
-        token_data = exchange_authorization_code(oauth_cfg, authorization_code)
+        token_data = exchange_authorization_code(oauth_cfg, auth_code)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {

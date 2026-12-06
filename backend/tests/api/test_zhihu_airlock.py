@@ -9,6 +9,11 @@ from fastapi.testclient import TestClient
 
 from app.api.web import create_app
 from app.core import db as db_mod
+from app.zhihu.client import (
+    _extract_search_items,
+    _normalize_sort_by,
+    _parse_zhida_sse_lines,
+)
 from app.zhihu.oauth import ZhihuOAuthConfig
 
 
@@ -134,6 +139,49 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
             redirect_uri="https://hackathon.qingjiaolab.com/api/zhihu/oauth/callback",
         )
         self.assertIn("https://openapi.zhihu.com/authorize?", cfg.authorize_url())
+
+    def test_oauth_callback_accepts_authorization_code_and_code(self) -> None:
+        r1 = self.client.get("/api/zhihu/oauth/callback?authorization_code=demo-123")
+        self.assertEqual(r1.status_code, 200)
+        self.assertFalse(r1.json()["ok"])
+        r2 = self.client.get("/api/zhihu/oauth/callback?code=demo-456")
+        self.assertEqual(r2.status_code, 200)
+        self.assertFalse(r2.json()["ok"])
+        r3 = self.client.get("/api/zhihu/oauth/callback")
+        self.assertEqual(r3.status_code, 422)
+
+    def test_live_zhihu_protocol_parsers(self) -> None:
+        # Capital Data.Items envelope returned by live developer.zhihu.com/api/v1/content/zhihu_search
+        raw = {
+            "Code": 0,
+            "Message": "success",
+            "Data": {
+                "HasMore": False,
+                "Items": [
+                    {
+                        "Title": "外贸信用证软条款避坑",
+                        "AuthorName": "NANAN",
+                        "Headline": "外贸总监",
+                        "VoteUpCount": 135,
+                        "ContentText": "客检证需由第三方公证行出具。",
+                    }
+                ],
+            },
+        }
+        items = _extract_search_items(raw)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["AuthorName"], "NANAN")
+        self.assertEqual(_normalize_sort_by("VoteUpCount"), "VoteUpCount:desc")
+        self.assertEqual(_normalize_sort_by("VoteUpCount:asc"), "VoteUpCount:asc")
+
+        # SSE chunk parsing for zhida-thinking-1p5 (ignores reasoning_content, collects content)
+        sse_lines = [
+            'data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"思考中"}}]}',
+            'data: {"choices":[{"index":0,"delta":{"content":"卖方 {{机构_0001}} 需警惕 "}}]}',
+            'data: {"choices":[{"index":0,"delta":{"content":"信用证软条款。"}}]}',
+            "data: [DONE]",
+        ]
+        self.assertEqual(_parse_zhida_sse_lines(sse_lines), "卖方 {{机构_0001}} 需警惕 信用证软条款。")
 
 
 if __name__ == "__main__":

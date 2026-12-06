@@ -471,7 +471,7 @@ def match_zhihu_pitfalls(
             q = str(entry["query"])
             tag = str(entry["tag"])
             try:
-                rows = zhihu_client.zhihu_search(q, count=per_query, sort_by="VoteUpCount")
+                rows = zhihu_client.zhihu_search(q, count=per_query, sort_by="VoteUpCount:desc")
                 for row in rows:
                     title = str(row["title"])
                     if title in seen_titles:

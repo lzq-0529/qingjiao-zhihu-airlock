@@ -1,13 +1,27 @@
 """Official Zhihu Open Platform (developer.zhihu.com) HTTP client.
 
-Auth headers per https://developer.zhihu.com/docs:
-- `Authorization: Bearer <ZHIHU_ACCESS_SECRET>`
-- `X-Request-Timestamp: <unix_seconds>`
-- `Content-Type: application/json`
+Verified live against https://developer.zhihu.com/docs:
+- Auth headers:
+  - `Authorization: Bearer <ZHIHU_ACCESS_SECRET>`
+  - `X-Request-Timestamp: <unix_seconds>`
+  - `Content-Type: application/json`
+- Zhida Agent (`POST /v1/chat/completions`):
+  - Uses `stream: true` (SSE `text/event-stream`) so deep reasoning models
+    (`zhida-thinking-1p5`, `zhida-agent`) never hit the upstream 504 gateway timeout.
+  - Sends a single `role: "user"` message (combining instructions + redacted payload),
+    which matches Zhihu Zhida's supported message schema cleanly.
+- Zhihu Search (`GET /api/v1/content/zhihu_search`):
+  - Query params: `Query`, `Count` (1..10), `SortBy` (`VoteUpCount:desc`).
+  - Response envelope: `{"Code": 0, "Message": "success", "Data": {"Items": [...]}}`.
+- Quota (`GET /api/v1/quota`):
+  - Response envelope: `{"Code": 0, "Message": "success", "Data": [...]}`.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import threading
 import time
 from typing import Any
 from urllib.parse import quote
@@ -18,9 +32,84 @@ DEFAULT_API_BASE = "https://developer.zhihu.com"
 DEFAULT_ZHIDA_BASE = "https://developer.zhihu.com"
 DEFAULT_ZHIDA_MODEL = "zhida-thinking-1p5"
 
+_CACHE_LOCK = threading.Lock()
+_ZHIDA_CACHE: dict[str, tuple[float, str]] = {}
+_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_QUOTA_CACHE: tuple[float, dict[str, Any]] | None = None
+
+_ZHIDA_CACHE_TTL_S = 6 * 3600
+_SEARCH_CACHE_TTL_S = 6 * 3600
+_QUOTA_CACHE_TTL_S = 60.0
+
+_REFUSAL_MARKERS = (
+    "非常抱歉，我目前无法针对您的问题提供更多信息",
+    "抱歉，我无法回答这个问题",
+)
+
 
 class ZhihuApiError(RuntimeError):
     """Raised when an upstream Zhihu Open Platform request fails."""
+
+
+def _normalize_sort_by(sort_by: str) -> str:
+    raw = (sort_by or "").strip()
+    if not raw:
+        return "VoteUpCount:desc"
+    if ":" in raw:
+        return raw
+    return f"{raw}:desc"
+
+
+def _parse_zhida_sse_lines(lines: Any) -> str:
+    chunks: list[str] = []
+    for raw_line in lines:
+        line = str(raw_line or "").strip()
+        if not line or not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if not data_str or data_str == "[DONE]":
+            if data_str == "[DONE]":
+                break
+            continue
+        try:
+            obj = json.loads(data_str)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get("Code") not in (None, 0):
+            raise ZhihuApiError(str(obj.get("Message") or f"Zhihu error code {obj.get('Code')}"))
+        choices = obj.get("choices") if isinstance(obj, dict) else None
+        if not isinstance(choices, list) or not choices:
+            continue
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        delta = first.get("delta") if isinstance(first.get("delta"), dict) else {}
+        piece = delta.get("content")
+        if isinstance(piece, str) and piece:
+            chunks.append(piece)
+            continue
+        msg = first.get("message") if isinstance(first.get("message"), dict) else {}
+        if isinstance(msg.get("content"), str) and msg["content"]:
+            chunks.append(msg["content"])
+    return "".join(chunks).strip()
+
+
+def _parse_zhida_json(data: Any) -> str:
+    if not isinstance(data, dict):
+        return ""
+    if data.get("Code") not in (None, 0):
+        raise ZhihuApiError(str(data.get("Message") or f"Zhihu error code {data.get('Code')}"))
+    choices = data.get("choices") or []
+    if choices and isinstance(choices[0], dict):
+        msg = choices[0].get("message") or {}
+        content = msg.get("content") or choices[0].get("text")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    for key in ("data", "Data"):
+        box = data.get(key)
+        if isinstance(box, dict):
+            content = box.get("content") or box.get("answer") or box.get("Content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return ""
 
 
 class ZhihuOpenClient:
@@ -33,7 +122,7 @@ class ZhihuOpenClient:
         api_base: str | None = None,
         zhida_base: str | None = None,
         default_model: str | None = None,
-        timeout: float = 45.0,
+        timeout: float = 120.0,
     ) -> None:
         self.access_secret = (
             access_secret
@@ -67,8 +156,47 @@ class ZhihuOpenClient:
             headers["X-OAuth-Token"] = oauth_token
         return headers
 
-    def status(self) -> dict[str, Any]:
-        return {
+    def get_quota(self) -> dict[str, Any] | None:
+        global _QUOTA_CACHE
+        if not self.is_live:
+            return None
+        now = time.time()
+        with _CACHE_LOCK:
+            if _QUOTA_CACHE and now - _QUOTA_CACHE[0] < _QUOTA_CACHE_TTL_S:
+                return _QUOTA_CACHE[1]
+        url = f"{self.api_base}/api/v1/quota"
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(
+                    url,
+                    params={"APIIDs": "zhida_openai,zhihu_search"},
+                    headers=self._headers(),
+                )
+            if resp.status_code >= 400:
+                return None
+            raw = resp.json()
+            if raw.get("Code") not in (None, 0):
+                return None
+            rows = raw.get("Data") or raw.get("data") or []
+            summary: dict[str, Any] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                api_id = str(row.get("APIID") or "").strip()
+                if api_id:
+                    summary[api_id] = {
+                        "total": _safe_int(row.get("TotalQuota")),
+                        "used": _safe_int(row.get("TotalUsed")),
+                        "remaining": _safe_int(row.get("RemainingQuota")),
+                    }
+            with _CACHE_LOCK:
+                _QUOTA_CACHE = (now, summary)
+            return summary
+        except Exception:
+            return None
+
+    def status(self, *, include_quota: bool = False) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "configured": self.is_live,
             "mode": "live" if self.is_live else "offline_replay",
             "api_base": self.api_base,
@@ -76,6 +204,7 @@ class ZhihuOpenClient:
             "endpoints": {
                 "zhida": f"{self.zhida_base}/v1/chat/completions",
                 "zhihu_search": f"{self.api_base}/api/v1/content/zhihu_search",
+                "quota": f"{self.api_base}/api/v1/quota",
             },
             "hint": (
                 "已连接知乎数据开放平台实时 API（Access Secret 已就绪）"
@@ -83,6 +212,11 @@ class ZhihuOpenClient:
                 else "当前为免密钥离线演示模式；配置环境变量 ZHIHU_ACCESS_SECRET 后立即切换实时知乎直答与知乎搜索 API。"
             ),
         }
+        if include_quota and self.is_live:
+            quota = self.get_quota()
+            if quota is not None:
+                payload["quota"] = quota
+        return payload
 
     def call_zhida(
         self,
@@ -90,59 +224,84 @@ class ZhihuOpenClient:
         system_prompt: str,
         user_prompt: str,
         model: str | None = None,
+        use_cache: bool = True,
     ) -> str:
         if not self.is_live:
             raise ZhihuApiError("ZHIHU_ACCESS_SECRET is not configured")
 
         chosen_model = (model or self.default_model).strip() or self.default_model
+        combined_user = (
+            f"{system_prompt.strip()}\n\n{user_prompt.strip()}"
+            if system_prompt.strip()
+            else user_prompt.strip()
+        )
+        cache_key = hashlib.sha256(f"{chosen_model}\n{combined_user}".encode("utf-8")).hexdigest()
+        now = time.time()
+        if use_cache:
+            with _CACHE_LOCK:
+                cached = _ZHIDA_CACHE.get(cache_key)
+                if cached and now - cached[0] < _ZHIDA_CACHE_TTL_S:
+                    return cached[1]
+
         url = f"{self.zhida_base}/v1/chat/completions"
         payload = {
             "model": chosen_model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "stream": False,
+            "messages": [{"role": "user", "content": combined_user}],
+            "stream": True,
         }
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                resp = client.post(url, json=payload, headers=self._headers())
+                with client.stream("POST", url, json=payload, headers=self._headers()) as resp:
+                    if resp.status_code >= 400:
+                        body = resp.read().decode("utf-8", errors="replace")[:240]
+                        raise ZhihuApiError(f"知乎直答接口返回 HTTP {resp.status_code}: {body}")
+                    ct = (resp.headers.get("content-type") or "").lower()
+                    if "event-stream" in ct:
+                        content = _parse_zhida_sse_lines(resp.iter_lines())
+                    else:
+                        raw_body = resp.read().decode("utf-8", errors="replace")
+                        content = _parse_zhida_json(json.loads(raw_body))
         except httpx.HTTPError as exc:
             raise ZhihuApiError(f"连接知乎直答接口失败: {exc}") from exc
+        except ValueError as exc:
+            raise ZhihuApiError(f"解析知乎直答响应失败: {exc}") from exc
 
-        if resp.status_code >= 400:
-            raise ZhihuApiError(
-                f"知乎直答接口返回 HTTP {resp.status_code}: {resp.text[:240]}"
-            )
+        if not content:
+            raise ZhihuApiError("知乎直答返回结构中未找到有效文本内容")
+        if any(marker in content for marker in _REFUSAL_MARKERS) and len(content) < 120:
+            raise ZhihuApiError(f"知乎直答触发安全拒答回执：{content}")
 
-        data = resp.json()
-        choices = data.get("choices") or []
-        if choices and isinstance(choices[0], dict):
-            msg = choices[0].get("message") or {}
-            content = msg.get("content") or choices[0].get("text")
-            if isinstance(content, str) and content.strip():
-                return content.strip()
-        if isinstance(data.get("data"), dict):
-            content = data["data"].get("content") or data["data"].get("answer")
-            if isinstance(content, str) and content.strip():
-                return content.strip()
-        raise ZhihuApiError("知乎直答返回结构中未找到有效文本内容")
+        if use_cache:
+            with _CACHE_LOCK:
+                _ZHIDA_CACHE[cache_key] = (time.time(), content)
+        return content
 
     def zhihu_search(
         self,
         query: str,
         *,
         count: int = 5,
-        sort_by: str = "VoteUpCount",
+        sort_by: str = "VoteUpCount:desc",
+        use_cache: bool = True,
     ) -> list[dict[str, Any]]:
         if not self.is_live:
             raise ZhihuApiError("ZHIHU_ACCESS_SECRET is not configured")
 
+        norm_sort = _normalize_sort_by(sort_by)
+        norm_count = min(max(int(count), 1), 10)
+        cache_key = f"{query.strip()}|{norm_count}|{norm_sort}"
+        now = time.time()
+        if use_cache:
+            with _CACHE_LOCK:
+                cached = _SEARCH_CACHE.get(cache_key)
+                if cached and now - cached[0] < _SEARCH_CACHE_TTL_S:
+                    return list(cached[1])
+
         url = f"{self.api_base}/api/v1/content/zhihu_search"
         params = {
             "Query": query,
-            "Count": min(max(int(count), 1), 10),
-            "SortBy": sort_by,
+            "Count": norm_count,
+            "SortBy": norm_sort,
         }
         try:
             with httpx.Client(timeout=20.0) as client:
@@ -156,6 +315,11 @@ class ZhihuOpenClient:
             )
 
         raw = resp.json()
+        if isinstance(raw, dict) and raw.get("Code") not in (None, 0):
+            raise ZhihuApiError(
+                str(raw.get("Message") or f"知乎搜索业务错误 Code={raw.get('Code')}")
+            )
+
         items = _extract_search_items(raw)
         normalized: list[dict[str, Any]] = []
         for item in items:
@@ -173,7 +337,13 @@ class ZhihuOpenClient:
             author = str(
                 item.get("AuthorName") or item.get("author_name") or "知乎专业答主"
             ).strip()
-            badge = str(item.get("AuthorBadge") or item.get("author_badge") or "").strip()
+            badge = str(
+                item.get("AuthorBadgeText")
+                or item.get("AuthorBadge")
+                or item.get("Headline")
+                or item.get("author_badge")
+                or ""
+            ).strip()
             votes = _safe_int(item.get("VoteUpCount") or item.get("vote_up_count"))
             comments = _safe_int(item.get("CommentCount") or item.get("comment_count"))
             if not title and not body:
@@ -189,6 +359,9 @@ class ZhihuOpenClient:
                     "url": link or f"https://www.zhihu.com/search?type=content&q={quote(query)}",
                 }
             )
+        if use_cache and normalized:
+            with _CACHE_LOCK:
+                _SEARCH_CACHE[cache_key] = (time.time(), list(normalized))
         return normalized
 
 
@@ -200,13 +373,14 @@ def _extract_search_items(raw: Any) -> list[Any]:
     for key in ("items", "Items", "list", "List", "results", "Results"):
         if isinstance(raw.get(key), list):
             return raw[key]
-    data = raw.get("data")
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        for key in ("items", "Items", "list", "List", "results", "Results"):
-            if isinstance(data.get(key), list):
-                return data[key]
+    for box_key in ("Data", "data"):
+        data = raw.get(box_key)
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            for key in ("items", "Items", "list", "List", "results", "Results"):
+                if isinstance(data.get(key), list):
+                    return data[key]
     return []
 
 
@@ -215,6 +389,14 @@ def _safe_int(value: Any) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def clear_zhihu_caches() -> None:
+    global _QUOTA_CACHE
+    with _CACHE_LOCK:
+        _ZHIDA_CACHE.clear()
+        _SEARCH_CACHE.clear()
+        _QUOTA_CACHE = None
 
 
 def get_zhihu_client() -> ZhihuOpenClient:
