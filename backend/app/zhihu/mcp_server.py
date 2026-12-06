@@ -49,8 +49,8 @@ _USD_PRICE_RE = re.compile(
 _TRADE_NO_RE = re.compile(r"(?<![A-Za-z0-9])(?:PO|BL|B/L|INV|AWB)-[A-Z0-9]{2,14}(?:-[A-Z0-9]{2,12})?(?![A-Za-z0-9])")
 _EU_VAT_RE = re.compile(r"(?i)VAT\s*(?:No\.?|ID)?\s*[:：#]?\s*([A-Z]{2}\d{8,12})\b")
 _EN_CORP_RE = re.compile(r"\b([A-Z][A-Za-z0-9&.-]*(?:\s+[A-Z][A-Za-z0-9&.-]*){0,5}\s+(?:GmbH|LLC|Inc\.?|Ltd\.?|Co\.,?\s*Ltd\.?|Corp\.?))\b")
-_EN_NAME_CTX_RE = re.compile(r"(?i)(?:From|To|Dear|采购总监|Director|由|代表|Signed by)\s*[:：]?\s*([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})\b")
-_CN_NAME_CTX_RE = re.compile(r"(?:卖方对接人|买方对接人|对接人|联系人|同事|签字|法定代表人|项目负责人|管辖[。.]\s*)[\s：:]*([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:1]|联系|$)")
+_EN_NAME_CTX_RE = re.compile(r"(?i)(?:From|To|Dear|采购总监|Director|由|代表|Signed by)[\s:：|]*([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})(?![A-Za-z])")
+_CN_NAME_CTX_RE = re.compile(r"(?:卖方对接人|买方对接人|对接人|联系人|同事|签字|法定代表人|项目负责人|管辖[。.]\s*)[\s：:|]*([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:|1]|联系|$)")
 _EN_ADDR_RE = re.compile(r"\b([A-Z][A-Za-z0-9.-]+(?:\s+[A-Za-z0-9.-]+){0,3}\s+(?:Str\.|Street|Ave\.|Road|Rd\.|Blvd\.)\s*\d{1,5}(?:,\s*[A-Z][A-Za-z\s-]+){1,2})\b")
 _INTL_PHONE_RE = re.compile(r"(?<!\w)\+(?:86|852|1|44|49|33|31|65|81|82)(?:[\s-]?\d{1,4})(?:[\s-]?\d{2,5}){2,4}(?!\d)")
 _IBAN_LENS = {"DE": 22, "GB": 22, "FR": 27, "NL": 18, "ES": 24, "IT": 27, "BE": 16, "AT": 20, "CH": 21}
