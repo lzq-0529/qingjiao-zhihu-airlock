@@ -177,7 +177,13 @@ def run_prepublish_check(
     *,
     style: Literal["natural", "mask", "placeholder"] = "natural",
 ) -> dict[str, Any]:
-    """Shared engine for both MCP tools and Web 'MCP 发文体检' tab."""
+    """Shared engine for both MCP tools and Web 'MCP 发文体检' tab.
+
+    Returns exact non-overlapping character spans for BOTH:
+    - `findings`     (spans inside the original input text)
+    - `output_spans` (spans inside `safe_text` for natural / mask / placeholder styles)
+    so the UI can highlight both the original draft and the redacted output accurately.
+    """
     source = str(text or "")
     if not source.strip():
         return {
@@ -186,53 +192,112 @@ def run_prepublish_check(
             "total_findings": 0,
             "by_type": {},
             "findings": [],
+            "output_spans": [],
             "style": style,
             "safe_text": "",
             "zero_leak_verified": True,
+            "leaked_count": 0,
             "alias_table": [],
             "redaction_map": None,
         }
 
-    placeholder_text, rmap = detect_all_text_entities(source, source_file="zhihu-draft.txt")
-    mapping: dict[str, str] = {}
-    findings: list[dict[str, Any]] = []
-    by_type: Counter[str] = Counter()
+    _placeholder_text, rmap = detect_all_text_entities(source, source_file="zhihu-draft.txt")
 
-    for item in rmap.items:
-        tok = (item.redacted_text or "").strip()
-        orig = (item.original_text or "").strip()
-        if not tok or not orig or tok == orig:
+    sorted_items = sorted(
+        [
+            item
+            for item in rmap.items
+            if (item.redacted_text or "").strip()
+            and (item.original_text or "").strip()
+            and item.redacted_text.strip() != item.original_text.strip()
+            and 0 <= item.start < item.end <= len(source)
+        ],
+        key=lambda it: (it.start, -(it.end - it.start)),
+    )
+
+    # Deduplicate overlapping spans cleanly
+    active_items: list[EntityItem] = []
+    last_end = 0
+    for item in sorted_items:
+        if item.start < last_end:
             continue
+        active_items.append(item)
+        last_end = item.end
+
+    # Build deterministic natural aliases keyed by placeholder token
+    label_counters: Counter[str] = Counter()
+    alias_map: dict[str, str] = {}
+    alias_table: list[dict[str, str]] = []
+    mapping: dict[str, str] = {}
+    for item in active_items:
+        tok = item.redacted_text.strip()
+        orig = item.original_text.strip()
+        mapping[tok] = orig
+        if tok not in alias_map:
+            label = _extract_placeholder_label(tok)
+            idx = label_counters[label]
+            label_counters[label] += 1
+            alias = _natural_alias(label, idx)
+            alias_map[tok] = alias
+            alias_table.append({"placeholder": tok, "alias": alias, "type": label, "original": orig})
+
+    # Single forward cursor pass builds exact `safe_text` + exact `findings` + exact `output_spans`
+    out_parts: list[str] = []
+    findings: list[dict[str, Any]] = []
+    output_spans: list[dict[str, Any]] = []
+    by_type: Counter[str] = Counter()
+    src_cursor = 0
+    out_cursor = 0
+
+    for item in active_items:
+        tok = item.redacted_text.strip()
+        orig = source[item.start : item.end]
         label = _extract_placeholder_label(tok)
         by_type[label] += 1
-        mapping[tok] = orig
+
+        if style == "placeholder":
+            repl = tok
+        elif style == "mask":
+            repl = "*" * max(3, min(len(orig), 10))
+        else:
+            repl = alias_map.get(tok, "[已脱敏]")
+
+        if item.start > src_cursor:
+            gap = source[src_cursor : item.start]
+            out_parts.append(gap)
+            out_cursor += len(gap)
+
+        out_start = out_cursor
+        out_parts.append(repl)
+        out_cursor += len(repl)
+        src_cursor = item.end
+
         findings.append(
             {
                 "entity_type": item.entity_type,
                 "label": label,
                 "original_text": orig,
                 "placeholder": tok,
+                "replacement_text": repl,
                 "start": item.start,
                 "end": item.end,
             }
         )
+        output_spans.append(
+            {
+                "entity_type": item.entity_type,
+                "label": label,
+                "original_text": orig,
+                "placeholder": tok,
+                "replacement_text": repl,
+                "start": out_start,
+                "end": out_cursor,
+            }
+        )
 
-    alias_table: list[dict[str, str]] = []
-    if style == "placeholder":
-        safe_text = placeholder_text
-    elif style == "mask":
-        safe_text = render_text(source, rmap.items, "asterisk")
-    else:
-        label_counters: Counter[str] = Counter()
-        alias_map: dict[str, str] = {}
-        for ph in mapping:
-            label = _extract_placeholder_label(ph)
-            idx = label_counters[label]
-            label_counters[label] += 1
-            alias = _natural_alias(label, idx)
-            alias_map[ph] = alias
-            alias_table.append({"placeholder": ph, "alias": alias, "type": label, "original": mapping[ph]})
-        safe_text = PLACEHOLDER_PATTERN.sub(lambda m: alias_map.get(m.group(0), "[已脱敏]"), placeholder_text)
+    if src_cursor < len(source):
+        out_parts.append(source[src_cursor:])
+    safe_text = "".join(out_parts)
 
     audit = verify_zero_leak(safe_text, mapping)
     total = len(findings)
@@ -244,6 +309,7 @@ def run_prepublish_check(
         "total_findings": total,
         "by_type": dict(by_type),
         "findings": findings,
+        "output_spans": output_spans,
         "style": style,
         "safe_text": safe_text,
         "zero_leak_verified": bool(audit["passed"]),

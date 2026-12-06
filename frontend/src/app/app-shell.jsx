@@ -45,6 +45,7 @@ function ShellFrame() {
   const [selectedDocId, setSelectedDocId] = useState("");
   const [selectedFocus, setSelectedFocus] = useState("");
   const [shellToast, setShellToast] = useState("");
+  const [zhihuAuditBg, setZhihuAuditBg] = useState({ running: false, elapsed: 0, unreadDone: false });
   const menuRef = useRef(null);
   const bootstrappedUserRef = useRef("");
 
@@ -119,6 +120,26 @@ function ShellFrame() {
   }, []);
 
   useEffect(() => {
+    if (isZhihu && zhihuAuditBg.unreadDone) {
+      setZhihuAuditBg((prev) => (prev.unreadDone ? { ...prev, unreadDone: false } : prev));
+    }
+  }, [isZhihu, zhihuAuditBg.unreadDone]);
+
+  const handleAuditBgChange = useCallback(
+    (next) => {
+      setZhihuAuditBg((prev) => ({
+        running: Boolean(next.running),
+        elapsed: Number(next.elapsed || 0),
+        unreadDone: next.justFinished && !isZhihu ? true : next.running ? false : prev.unreadDone,
+      }));
+      if (next.justFinished && !isZhihu) {
+        notify("知乎直答审单已完成，点击顶栏「知乎直答审单」查看还原报告");
+      }
+    },
+    [isZhihu, notify]
+  );
+
+  useEffect(() => {
     document.documentElement.dataset.theme = "work";
     const section = isZhihu
       ? "知乎直答审单"
@@ -173,7 +194,7 @@ function ShellFrame() {
             </div>
           </div>
 
-          <WorkspaceNav />
+          <WorkspaceNav zhihuAuditBg={zhihuAuditBg} />
 
           <div className="app-user">
             <div className="zhihu-sample-dropdown" ref={menuRef}>
@@ -190,8 +211,8 @@ function ShellFrame() {
               {sampleMenuOpen && (
                 <div className="zhihu-sample-menu">
                   <div className="zhihu-sample-menu-head">
-                    <strong>一键载入真实场景示例（100% 虚构数据）</strong>
-                    <span>自动完成本地实体识别与高亮，可直接点「发给知乎直答」审单</span>
+                    <strong>多格式演示示例（PDF / Word / Excel / PPT / TXT）</strong>
+                    <span>全部 100% 虚构数据，自动完成本地全要素识别高亮，可直接发给知乎直答</span>
                   </div>
                   {samples.map((s) => (
                     <button
@@ -267,25 +288,23 @@ function ShellFrame() {
           <div className={`workspace-keep ${isRedact ? "is-active" : "is-idle"}`} aria-hidden={!isRedact}>
             <RedactWorkbench key={workbenchKey} />
           </div>
-          {isZhihu && (
-            <div className="workspace-keep is-active">
-              <ZhihuAirlockPage
-                samples={samples}
-                zhihuStatus={zhihuStatus}
-                preferredDocId={selectedDocId}
-                preferredFocus={selectedFocus}
-                onSelectDocId={setSelectedDocId}
-                onLoadSample={(id) => handleLoadSample(id, { targetRoute: "/chat" })}
-                onGoRedact={() => navigate("/redact")}
-                loadingSampleId={loadingSampleId}
-              />
-            </div>
-          )}
-          {isMcp && (
-            <div className="workspace-keep is-active">
-              <McpPrecheckPage />
-            </div>
-          )}
+          <div className={`workspace-keep ${isZhihu ? "is-active" : "is-idle"}`} aria-hidden={!isZhihu}>
+            <ZhihuAirlockPage
+              isActive={isZhihu}
+              samples={samples}
+              zhihuStatus={zhihuStatus}
+              preferredDocId={selectedDocId}
+              preferredFocus={selectedFocus}
+              onSelectDocId={setSelectedDocId}
+              onLoadSample={(id) => handleLoadSample(id, { targetRoute: "/chat" })}
+              onGoRedact={() => navigate("/redact")}
+              onAuditBgChange={handleAuditBgChange}
+              loadingSampleId={loadingSampleId}
+            />
+          </div>
+          <div className={`workspace-keep ${isMcp ? "is-active" : "is-idle"}`} aria-hidden={!isMcp}>
+            <McpPrecheckPage />
+          </div>
           <div className={`workspace-keep ${isPersonalSettings ? "is-active" : "is-idle"}`} aria-hidden={!isPersonalSettings}>
             <SettingsPage />
           </div>
@@ -295,7 +314,7 @@ function ShellFrame() {
   );
 }
 
-function WorkspaceNav() {
+function WorkspaceNav({ zhihuAuditBg }) {
   const { activity } = useWorkbenchActivity();
   return (
     <nav className="workspace-switch" aria-label="工作区">
@@ -309,7 +328,17 @@ function WorkspaceNav() {
           isActive || /^\/zhihu-/.test(window.location.pathname) ? "active" : ""
         }
       >
-        知乎直答审单
+        <span>知乎直答审单</span>
+        {zhihuAuditBg?.running ? (
+          <span className="zhihu-nav-bg-pill is-running" title="知乎直答后台审单中，切页不中断">
+            <span className="zhihu-nav-pulse" />
+            {zhihuAuditBg.elapsed > 0 ? `${zhihuAuditBg.elapsed}s` : "审单中"}
+          </span>
+        ) : zhihuAuditBg?.unreadDone ? (
+          <span className="zhihu-nav-bg-pill is-done" title="知乎直答审单已完成">
+            完成
+          </span>
+        ) : null}
       </NavLink>
       <NavLink to="/mcp-hub" className={({ isActive }) => (isActive ? "active" : "")}>
         MCP 发文体检

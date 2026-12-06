@@ -1,10 +1,11 @@
-"""Synthetic cross-border & legal demo documents for Zhihu Hackathon S3 (100% fictional).
+"""Synthetic multi-format demo documents (PDF / Word / Excel / PPT / TXT) for Zhihu Hackathon S3.
 
-Sample #1 is a realistic 1-page bilingual PDF contract complete with:
-- Red circular official corporate seal (detected by OpenCV seal-v3)
-- Two blue-ink cursive handwritten signatures (detected by sig-v1)
-- Real scannable verification QR code (detected by qr-v1)
-- Bilingual corporate/banking/pricing/GDPR sensitive entities (IBAN, SWIFT, VAT, USD, IP, ID card)
+All 5 samples are 100% fictional and showcase QingJiao's full commercial multi-format engine:
+1. PDF  — Bilingual OEM contract with red circular seal, 2 blue handwritten signatures & QR code
+2. DOCX — Cross-border agency & NDA agreement (Word tables, pricing, IBAN/SWIFT, ID card, IP)
+3. XLSX — Cross-border customer pricing & payment ledger (5 accounts, IBAN/bank, FOB prices)
+4. PPTX — Q4 European customer & GDPR compliance executive deck (3 slides)
+5. TXT  — English overseas buyer RFQ / D/P chargeback & BEC bank-change fraud email
 """
 from __future__ import annotations
 
@@ -18,20 +19,53 @@ HACKATHON_SAMPLES: list[dict[str, Any]] = [
         "id": "crossborder-oem-contract",
         "kind": "pdf",
         "asset_file": "crossborder-oem-contract-sealed.pdf",
-        "title": "跨境 OEM 合同 PDF（含红章 / 手写签名 / 二维码）",
+        "title": "PDF 合同（含红章 / 手写签名 / 二维码）",
         "filename": "跨境OEM供货合同-含红章手写签名.pdf",
-        "category": "PDF 原位脱敏·推荐",
-        "description": "100% 虚构中德双语正式合同 PDF：含红色圆形公章、中英文蓝黑手写签名、查验二维码、工厂底价、IBAN/SWIFT、EU VAT 与 GDPR 服务器 IP",
+        "category": "PDF · 推荐",
+        "description": "100% 虚构中德双语合同 PDF：自动识别文字 + 红色圆形公章 + 蓝黑手写签名 + 查验二维码并原位遮盖",
         "recommended_focus": "审阅这份跨境 OEM 合同里的 OA 90 天账期、信用证软条款、模具知识产权归属及欧盟 GDPR 数据传输风险，给出可直接发给买家的谈判修改建议。",
+        "text": "",
+    },
+    {
+        "id": "crossborder-word-nda",
+        "kind": "docx",
+        "asset_file": "crossborder-agency-nda.docx",
+        "title": "Word 协议（代理保密与底价条款）",
+        "filename": "跨境软件代理与保密协议-Word示例.docx",
+        "category": "Word",
+        "description": "含双语表格、底价授权费、统一社会信用代码、身份证号、IBAN/SWIFT 与服务器 IP 的 Word 文档",
+        "recommended_focus": "审查这份 Word 代理保密协议中的 OA 90 天赊账条款、欧盟客户数据回传合规风险与违约赔偿边界，给出修改建议。",
+        "text": "",
+    },
+    {
+        "id": "crossborder-excel-ledger",
+        "kind": "xlsx",
+        "asset_file": "crossborder-pricing-ledger.xlsx",
+        "title": "Excel 表格（客户底价与收款账期）",
+        "filename": "跨境大客户底价与收款账期表-Excel示例.xlsx",
+        "category": "Excel",
+        "description": "含 5 家中欧美客户名称、对接人、电话、邮箱、银行卡/IBAN、FOB 底价与订单金额的 Excel 台账",
+        "recommended_focus": "分析这份跨境客户账期与底价台账中暴露的高危回款风险（OA 账期、BEC 变更收款账号、Prop 65 索赔），按优先级给出风控清单。",
+        "text": "",
+    },
+    {
+        "id": "crossborder-ppt-deck",
+        "kind": "pptx",
+        "asset_file": "crossborder-q4-review.pptx",
+        "title": "PPT 汇报（Q4 客户复盘与报价方案）",
+        "filename": "出海硬件Q4大客户复盘与报价-PPT示例.pptx",
+        "category": "PPT",
+        "description": "3 页商业复盘 PPT：含公司全称、汇报人手机邮箱、客户底价、收款账号、律师执业证与服务器 IP",
+        "recommended_focus": "复核这份 Q4 出海大客户复盘 PPT 里的欧洲客户信用证条款和 GDPR 整改方案，指出对外汇报前的合规漏洞。",
         "text": "",
     },
     {
         "id": "overseas-rfq-dispute",
         "kind": "text",
-        "title": "海外买家 RFQ 与信用证拒付风险邮件（英文）",
-        "filename": "海外买家付款变更与BEC风险邮件-PacificCrest.txt",
-        "category": "AI×出海·英文询盘",
-        "description": "欧美买家发货前突然要求改 100% D/P 托收、倒扣索赔并变更英国收款 IBAN（典型外贸 BEC 诈骗场景）",
+        "title": "TXT 邮件（海外买家 D/P 拒付与 BEC 诈骗）",
+        "filename": "海外买家付款变更与BEC风险邮件-TXT示例.txt",
+        "category": "TXT",
+        "description": "欧美买家发货前突然要求改 100% D/P 托收、倒扣索赔并变更英国收款 IBAN（典型外贸 BEC 诈骗）",
         "recommended_focus": "分析这封英文外贸邮件中的 D/P 托收风险、追溯扣款陷阱与收款账户变更诈骗（BEC）信号，起草专业且强硬的应对回复策略。",
         "text": (
             "Subject: URGENT Payment Term Change & Quality Chargeback - PO-2026-US4419 / BL-SZX26091842\n"
@@ -48,31 +82,6 @@ HACKATHON_SAMPLES: list[dict[str, Any]] = [
             "Sarah Miller, Procurement Director, Pacific Crest Home Goods LLC"
         ),
     },
-    {
-        "id": "legal-nda-case",
-        "kind": "text",
-        "title": "涉密技术合作纠纷起诉状（中文法务）",
-        "filename": "涉密技术合作起诉状-演示.txt",
-        "category": "中文法务·全要素",
-        "description": "展示商业引擎 30+ 类中文法务实体识别（案号 / 律师执业证 / 身份证 / 银行卡 / 金额 / 机构全简称）与发知乎前体检去敏",
-        "recommended_focus": "核查这份技术服务合同起诉状的管辖权、违约证据链、金额追索与主体表述一致性，给出诉讼补强建议。",
-        "text": (
-            "民事起诉状\n\n"
-            "案号：（2026）粤0305民初12886号\n"
-            "原告：深圳市云桥数据科技有限公司（统一社会信用代码：91440300MA5D78219X）\n"
-            "法定代表人：林志远，身份证号：440305198805123418，电话：13700137766\n"
-            "委托诉讼代理人：周明律师（执业证号：14403201810092831），邮箱：zhouming.law@example.cn\n"
-            "住所地：深圳市南山区高新南九道45号\n\n"
-            "被告：上海星澜智能装备有限公司\n"
-            "法定代表人：赵建国，电话：13600136655\n"
-            "收款核对账户：6228480018827364512（中国农业银行上海浦东分行）\n\n"
-            "诉讼请求：\n"
-            "1. 判令被告支付拖欠的技术服务尾款人民币860,000元及逾期违约金人民币92,400元；\n"
-            "2. 本案诉讼费由被告承担。\n\n"
-            "事实与理由：\n"
-            "双方于2025年11月签署《工业视觉质检算法开发协议》，原告已于2026年3月完成交付并部署至被告内网服务器 10.24.88.16，但被告以内部审批未走完为由长期拖欠尾款。"
-        ),
-    },
 ]
 
 
@@ -83,9 +92,13 @@ def get_sample(sample_id: str) -> dict[str, Any] | None:
     return None
 
 
-def sample_pdf_path(sample: dict[str, Any]) -> Path | None:
+def sample_asset_path(sample: dict[str, Any]) -> Path | None:
     asset = sample.get("asset_file")
     if not asset:
         return None
     path = ASSETS_DIR / str(asset)
     return path if path.is_file() else None
+
+
+# Backward-compatible alias
+sample_pdf_path = sample_asset_path

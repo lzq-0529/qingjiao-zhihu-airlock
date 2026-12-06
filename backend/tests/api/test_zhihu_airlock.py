@@ -250,6 +250,35 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
         self.assertNotIn("13800138899", red_data["safe_text"])
         self.assertNotIn("DE89 3704 0044 0532 0130 00", red_data["safe_text"])
         self.assertNotIn("深圳深湾智造科技有限公司", red_data["safe_text"])
+        # Verify exact output_spans align with safe_text for dual-pane highlighting
+        self.assertEqual(len(red_data["findings"]), len(red_data["output_spans"]))
+        for sp in red_data["output_spans"]:
+            self.assertEqual(red_data["safe_text"][sp["start"] : sp["end"]], sp["replacement_text"])
+
+    def test_all_five_format_samples_load_and_redact(self) -> None:
+        self.assertEqual(self.client.post("/api/auth/guest").status_code, 200)
+        expected = [
+            ("crossborder-oem-contract", "pdf"),
+            ("crossborder-word-nda", "docx"),
+            ("crossborder-excel-ledger", "xlsx"),
+            ("crossborder-ppt-deck", "pptx"),
+            ("overseas-rfq-dispute", "text"),
+        ]
+        for sample_id, kind in expected:
+            res = self.client.post(f"/api/zhihu/samples/{sample_id}/load")
+            self.assertEqual(res.status_code, 200, f"{sample_id}: {res.text}")
+            body = res.json()
+            self.assertEqual(body["sample"]["kind"], kind)
+            doc = body["document"]
+            self.assertEqual(doc["sourceMode"], "review")
+            self.assertGreater(len(doc["redactionMap"]["items"]), 8, f"{sample_id} items")
+            if kind in ("docx", "xlsx", "pptx"):
+                sf = doc["sourceFile"]
+                self.assertEqual(sf.get("type"), kind)
+                self.assertTrue(
+                    sf.get("redactedBase64") or sf.get("redactedName"),
+                    f"{sample_id} missing redacted export metadata: {list(sf.keys())}",
+                )
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Copy,
+  Edit3,
   ExternalLink,
+  Eye,
   Play,
   ShieldCheck,
   Sparkles,
@@ -39,11 +41,52 @@ const MCP_TOOL_CARDS = [
   },
 ];
 
+function HighlightedSpanText({ text, spans, variant }) {
+  const source = String(text || "");
+  if (!spans?.length) {
+    return <>{source}</>;
+  }
+  const ordered = [...spans]
+    .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.start >= 0 && s.end > s.start && s.end <= source.length)
+    .sort((a, b) => a.start - b.start);
+
+  const nodes = [];
+  let cursor = 0;
+  for (let i = 0; i < ordered.length; i += 1) {
+    const span = ordered[i];
+    if (span.start < cursor) continue;
+    if (span.start > cursor) {
+      nodes.push(<React.Fragment key={`t-${i}`}>{source.slice(cursor, span.start)}</React.Fragment>);
+    }
+    const typeSlug = String(span.entity_type || "other").toLowerCase();
+    const cls =
+      variant === "source"
+        ? `source-token token-${typeSlug} mcp-orig-mark`
+        : `redacted-token token-${typeSlug} mcp-out-mark`;
+    const tip =
+      variant === "source"
+        ? `${span.label}：已检出，将替换为 ${span.replacement_text || span.placeholder}`
+        : `${span.label}：已脱敏替换（原文：${span.original_text}）`;
+    nodes.push(
+      <mark key={`m-${i}`} className={cls} title={tip}>
+        {source.slice(span.start, span.end)}
+      </mark>
+    );
+    cursor = span.end;
+  }
+  if (cursor < source.length) {
+    nodes.push(<React.Fragment key="tail">{source.slice(cursor)}</React.Fragment>);
+  }
+  return <>{nodes}</>;
+}
+
 export function McpPrecheckPage() {
   const [draft, setDraft] = useState(SAMPLE_ZHIHU_DRAFT);
+  const [editingDraft, setEditingDraft] = useState(true);
   const [style, setStyle] = useState("natural");
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState(null);
+  const [checkedSource, setCheckedSource] = useState("");
   const [error, setError] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
 
@@ -95,6 +138,8 @@ export function McpPrecheckPage() {
         style: activeStyle,
       });
       setResult(data);
+      setCheckedSource(draft);
+      setEditingDraft(false);
     } catch (err) {
       setError(err?.message || "敏感信息体检失败，请重试");
     } finally {
@@ -131,6 +176,8 @@ export function McpPrecheckPage() {
     }
   };
 
+  const showSourceHighlights = Boolean(result && !editingDraft && checkedSource === draft);
+
   return (
     <div className="mcp-page">
       <div className="mcp-inner">
@@ -161,28 +208,55 @@ export function McpPrecheckPage() {
             <div className="zhihu-card-head">
               <div>
                 <h2>在线发文体检 &amp; 一键去敏</h2>
-                <p>粘贴准备发到知乎的草稿，立刻检出隐藏敏感项并生成可直接发布的安全版本</p>
+                <p>点击扫描后，上方原稿与下方去敏稿均会彩色高亮全部敏感词，对照核验一目了然</p>
               </div>
-              <button
-                type="button"
-                className="zhihu-btn-secondary sm"
-                onClick={() => {
-                  setDraft(SAMPLE_ZHIHU_DRAFT);
-                  setResult(null);
-                }}
-              >
-                <Sparkles size={13} />
-                <span>填入示例草稿</span>
-              </button>
+              <div className="zhihu-action-row">
+                {result && (
+                  <button
+                    type="button"
+                    className="zhihu-btn-secondary sm"
+                    onClick={() => setEditingDraft((v) => !v)}
+                  >
+                    {editingDraft ? <Eye size={13} /> : <Edit3 size={13} />}
+                    <span>{editingDraft ? "查看原稿高亮" : "编辑原稿"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="zhihu-btn-secondary sm"
+                  onClick={() => {
+                    setDraft(SAMPLE_ZHIHU_DRAFT);
+                    setResult(null);
+                    setEditingDraft(true);
+                  }}
+                >
+                  <Sparkles size={13} />
+                  <span>填入示例草稿</span>
+                </button>
+              </div>
             </div>
 
-            <textarea
-              className="zhihu-textarea mcp-textarea"
-              rows={7}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="把准备发知乎的文章、想法、评论或案例复盘粘在这里…"
-            />
+            {showSourceHighlights ? (
+              <div className="mcp-hl-wrap">
+                <div className="mcp-hl-label">
+                  <span>原稿敏感项定位（已标出 {result.total_findings} 处风险）</span>
+                  <button type="button" className="mcp-inline-edit-btn" onClick={() => setEditingDraft(true)}>
+                    点击修改原稿
+                  </button>
+                </div>
+                <div className="mcp-hl-box mcp-hl-source">
+                  <HighlightedSpanText text={checkedSource} spans={result.findings} variant="source" />
+                </div>
+              </div>
+            ) : (
+              <textarea
+                className="zhihu-textarea mcp-textarea"
+                rows={7}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="把准备发知乎的文章、想法、评论或案例复盘粘在这里…"
+              />
+            )}
 
             <div className="mcp-controls">
               <div className="zhihu-seg-mini">
@@ -245,7 +319,9 @@ export function McpPrecheckPage() {
                 )}
 
                 <div className="mcp-safe-head">
-                  <strong>安全可发正文（{style === "natural" ? "自然化名防开盒" : style === "mask" ? "星号遮盖" : "可逆占位符"}）</strong>
+                  <strong>
+                    安全可发正文（{style === "natural" ? "自然化名防开盒" : style === "mask" ? "星号遮盖" : "可逆占位符"} · 彩色处为已脱敏替换）
+                  </strong>
                   <div className="zhihu-action-row">
                     <button
                       type="button"
@@ -266,7 +342,13 @@ export function McpPrecheckPage() {
                     </a>
                   </div>
                 </div>
-                <pre className="mcp-safe-pre">{result.safe_text}</pre>
+                <div className="mcp-hl-box mcp-hl-output">
+                  <HighlightedSpanText
+                    text={result.safe_text}
+                    spans={result.output_spans}
+                    variant="output"
+                  />
+                </div>
               </div>
             )}
           </section>

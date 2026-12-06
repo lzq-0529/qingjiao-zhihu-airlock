@@ -113,6 +113,7 @@ function HighlightedMarkdown({ content, terms, highlightKind }) {
 }
 
 export function ZhihuAirlockPage({
+  isActive = true,
   samples = [],
   zhihuStatus = null,
   preferredDocId = "",
@@ -120,6 +121,7 @@ export function ZhihuAirlockPage({
   onSelectDocId,
   onLoadSample,
   onGoRedact,
+  onAuditBgChange,
   loadingSampleId = "",
 }) {
   const [docs, setDocs] = useState([]);
@@ -127,17 +129,18 @@ export function ZhihuAirlockPage({
   const [activeDocId, setActiveDocId] = useState(preferredDocId || "");
   const [error, setError] = useState("");
 
-  // Section 1: Zhihu Zhida Safe Audit
+  // Section 1: Zhihu Zhida Safe Audit (persisted per doc so switching tabs/docs never stops or wipes progress!)
   const [focus, setFocus] = useState(preferredFocus || AUDIT_PRESETS[0].focus);
-  const [auditing, setAuditing] = useState(false);
-  const [auditResult, setAuditResult] = useState(null);
+  const [auditingDocIds, setAuditingDocIds] = useState({});
+  const [auditElapsedByDoc, setAuditElapsedByDoc] = useState({});
+  const [auditResultsByDoc, setAuditResultsByDoc] = useState({});
   const [reportTab, setReportTab] = useState("restored"); // "restored" | "redacted"
   const [showOutbound, setShowOutbound] = useState(false);
 
-  // Section 2: Zhihu Search Pitfalls (auto-loaded on doc select)
+  // Section 2: Zhihu Search Pitfalls (cached per doc)
   const [customQuery, setCustomQuery] = useState("");
   const [searchingPitfalls, setSearchingPitfalls] = useState(false);
-  const [pitfallResult, setPitfallResult] = useState(null);
+  const [pitfallResultsByDoc, setPitfallResultsByDoc] = useState({});
   const [pitfallError, setPitfallError] = useState("");
 
   // Section 3: On-demand Anonymous Zhihu Post Modal
@@ -168,8 +171,10 @@ export function ZhihuAirlockPage({
   }, [preferredDocId]);
 
   useEffect(() => {
-    fetchDocs();
-  }, [fetchDocs]);
+    if (isActive) {
+      fetchDocs();
+    }
+  }, [isActive, fetchDocs]);
 
   useEffect(() => {
     if (preferredDocId) {
@@ -188,22 +193,54 @@ export function ZhihuAirlockPage({
     [docs, activeDocId]
   );
 
-  // Reset per-doc results & auto-fetch relevant Zhihu peer pitfalls when switching document
+  const auditing = Boolean(activeDoc?.id && auditingDocIds[activeDoc.id]);
+  const auditElapsed = Number((activeDoc?.id && auditElapsedByDoc[activeDoc.id]) || 0);
+  const auditResult = (activeDoc?.id && auditResultsByDoc[activeDoc.id]) || null;
+  const pitfallResult = (activeDoc?.id && pitfallResultsByDoc[activeDoc.id]) || null;
+
+  // Live 1-second timer for any running background audit(s), notifies AppShell nav badge
+  const runningIds = useMemo(
+    () => Object.keys(auditingDocIds).filter((id) => auditingDocIds[id]),
+    [auditingDocIds]
+  );
+
   useEffect(() => {
-    setAuditResult(null);
-    setReportTab("restored");
+    if (runningIds.length === 0) return;
+    const timer = window.setInterval(() => {
+      setAuditElapsedByDoc((prev) => {
+        const next = { ...prev };
+        for (const id of runningIds) {
+          next[id] = (prev[id] || 0) + 1;
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [runningIds]);
+
+  useEffect(() => {
+    const anyRunning = runningIds.length > 0;
+    const maxElapsed = runningIds.reduce((acc, id) => Math.max(acc, auditElapsedByDoc[id] || 0), 0);
+    onAuditBgChange?.({ running: anyRunning, elapsed: maxElapsed, justFinished: false });
+  }, [runningIds, auditElapsedByDoc, onAuditBgChange]);
+
+  // Auto-fetch relevant Zhihu peer pitfalls once per document (without resetting existing audit results!)
+  useEffect(() => {
     setShowOutbound(false);
-    setPitfallResult(null);
     setPitfallError("");
     setCustomQuery("");
     setPostResult(null);
     setError("");
     if (!activeDoc?.id || !activeDoc.ready_for_airlock) return;
+    if (pitfallResultsByDoc[activeDoc.id]) return;
     let cancelled = false;
+    const targetId = activeDoc.id;
     setSearchingPitfalls(true);
-    postJson(`/api/zhihu/documents/${encodeURIComponent(activeDoc.id)}/pitfalls`, { limit: 4 })
+    postJson(`/api/zhihu/documents/${encodeURIComponent(targetId)}/pitfalls`, { limit: 4 })
       .then((res) => {
-        if (!cancelled) setPitfallResult(res);
+        if (!cancelled) {
+          setPitfallResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -212,7 +249,7 @@ export function ZhihuAirlockPage({
     return () => {
       cancelled = true;
     };
-  }, [activeDoc?.id, activeDoc?.ready_for_airlock]);
+  }, [activeDoc?.id, activeDoc?.ready_for_airlock, pitfallResultsByDoc]);
 
   const selectDoc = (docId) => {
     setActiveDocId(docId);
@@ -231,33 +268,37 @@ export function ZhihuAirlockPage({
 
   const runAudit = async (simulateTamper = false) => {
     if (!activeDoc?.id) return;
-    setAuditing(true);
+    const targetId = activeDoc.id;
+    setAuditingDocIds((prev) => ({ ...prev, [targetId]: true }));
+    setAuditElapsedByDoc((prev) => ({ ...prev, [targetId]: 0 }));
     setError("");
     try {
-      const res = await postJson(`/api/zhihu/documents/${encodeURIComponent(activeDoc.id)}/audit`, {
+      const res = await postJson(`/api/zhihu/documents/${encodeURIComponent(targetId)}/audit`, {
         focus: focus.trim() || AUDIT_PRESETS[0].focus,
         simulate_tamper: simulateTamper,
       });
-      setAuditResult(res);
+      setAuditResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
       setReportTab(res?.restore_result?.ok ? "restored" : "redacted");
+      onAuditBgChange?.({ running: false, elapsed: 0, justFinished: true });
     } catch (err) {
       setError(err?.message || "知乎直答审单请求失败");
     } finally {
-      setAuditing(false);
+      setAuditingDocIds((prev) => ({ ...prev, [targetId]: false }));
     }
   };
 
   const runPitfalls = async (overrideQuery) => {
     if (!activeDoc?.id) return;
+    const targetId = activeDoc.id;
     setSearchingPitfalls(true);
     setPitfallError("");
     try {
       const q = overrideQuery !== undefined ? overrideQuery : customQuery.trim();
-      const res = await postJson(`/api/zhihu/documents/${encodeURIComponent(activeDoc.id)}/pitfalls`, {
+      const res = await postJson(`/api/zhihu/documents/${encodeURIComponent(targetId)}/pitfalls`, {
         custom_query: q || null,
         limit: 6,
       });
-      setPitfallResult(res);
+      setPitfallResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
     } catch (err) {
       setPitfallError(err?.message || "知乎搜索匹配失败");
     } finally {
@@ -482,7 +523,11 @@ export function ZhihuAirlockPage({
                   onClick={() => runAudit(false)}
                 >
                   <Send size={14} />
-                  <span>{auditing ? "知乎直答深度审单中（约 20–40 秒）…" : "开始安全审单并自动还原"}</span>
+                  <span>
+                    {auditing
+                      ? `知乎直答深度审单中（已耗时 ${auditElapsed}s · 切页不中断）…`
+                      : "开始安全审单并自动还原"}
+                  </span>
                 </button>
                 <button
                   type="button"

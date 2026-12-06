@@ -2648,3 +2648,105 @@ textarea.mcp-textarea {
   max-height: 240px;
   overflow-y: auto;
 }
+
+/* ---------- Topbar background audit progress pill ---------- */
+
+.zhihu-nav-bg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.zhihu-nav-bg-pill.is-running {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+
+.zhihu-nav-bg-pill.is-done {
+  background: var(--green-soft);
+  color: var(--green-strong);
+}
+
+.zhihu-nav-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: zhihuPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes zhihuPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+/* ---------- MCP Dual-Pane Highlighted Original & Redacted Boxes ---------- */
+
+.mcp-hl-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-hl-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mcp-inline-edit-btn {
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.mcp-inline-edit-btn:hover {
+  text-decoration: underline;
+  background: transparent;
+}
+
+.mcp-hl-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  font-size: 13.5px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+.mcp-hl-source {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.mcp-hl-output {
+  background: #f8fafc;
+  border-color: #b7e8cb;
+}
+
+.mcp-orig-mark {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.mcp-out-mark {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(16, 24, 40, 0.08);
+}
