@@ -131,13 +131,10 @@ function ShellFrame() {
       <div className={`app-frame ${isChat || isZhihu ? "is-chat" : isPersonalSettings ? "is-settings" : "is-work"}`}>
         <header className="app-topbar">
           <div className="brand">
-            <BrandMark size={32} />
+            <BrandMark size={30} />
             <div className="brand-copy">
-              <strong>
-                青椒智能脱敏
-                <span className="zhihu-s3-tag">知乎黑客松 S3 · AI × 出海</span>
-              </strong>
-              <span>外贸涉密审单与合规出海 AI · 本地零泄漏气闸</span>
+              <strong>青椒智能脱敏</strong>
+              <span>知乎黑客松 S3 · AI × 出海</span>
             </div>
           </div>
 
@@ -182,10 +179,11 @@ function ShellFrame() {
             <button
               type="button"
               className="logout-btn"
+              title="评委 3 分钟极速体验导览"
               onClick={() => setShowGuide(true)}
             >
-              <BookOpen size={15} />
-              <span>评委 3 分钟导览</span>
+              <BookOpen size={14} />
+              <span>评委导览</span>
             </button>
 
             <span
