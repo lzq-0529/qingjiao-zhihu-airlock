@@ -62,9 +62,12 @@ export function LoginPage() {
           </ul>
         </aside>
         <form className="auth-card" onSubmit={onSubmit}>
-          <div className="auth-card-kicker">欢迎回来</div>
-          <h1>登录</h1>
-          <p className="auth-lead">进入工作台后可继续脱敏或引用自己的文件问答。</p>
+          <div className="auth-card-kicker">知乎黑客松 S3 · 免登录开放演示</div>
+          <h1>登录或直接体验</h1>
+          <p className="auth-lead">黑客松评审模式已默认免登录开放全部功能，可直接进入工作台。</p>
+          <Link className="primary-action auth-submit" to="/redact" style={{ textDecoration: "none", justifyContent: "center", display: "inline-flex", marginBottom: 12 }}>
+            免登录直接进入青椒脱敏工作台 →
+          </Link>
           {sso?.enabled ? (
             <>
               <a className="primary-action auth-submit auth-sso" href={sso.login_path || "/api/auth/sso/login"}>

@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
@@ -48,6 +49,7 @@ from ..deps import scoped_user, user_lexicon_scope
 router = APIRouter(prefix="/api/zhihu", tags=["zhihu"])
 
 _OAUTH_COOKIE = "zhihu_oauth_sid"
+_OAUTH_STATE_COOKIE = "zhihu_oauth_state"
 _OAUTH_SESSIONS: dict[str, dict[str, Any]] = {}
 _PDF_REGIONS_LOCK = threading.Lock()
 _PDF_REGIONS_CACHE: dict[str, list[dict[str, Any]]] = {}
@@ -107,7 +109,7 @@ def zhihu_status(request: Request, include_quota: bool = Query(default=False)):
 
 
 @router.get("/oauth/login")
-def zhihu_oauth_login():
+def zhihu_oauth_login(request: Request):
     oauth_cfg = get_oauth_config()
     if not oauth_cfg.configured:
         raise HTTPException(
@@ -115,7 +117,21 @@ def zhihu_oauth_login():
             detail="知乎 OAuth 尚未配置 app_id/app_key；黑客松演示模式已默认免登录直达完整体验。",
         )
     state = secrets.token_urlsafe(18)
-    return RedirectResponse(url=oauth_cfg.authorize_url(state=state))
+    is_secure = (
+        request.url.scheme == "https"
+        or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+    )
+    resp = RedirectResponse(url=oauth_cfg.authorize_url(state=state))
+    resp.set_cookie(
+        key=_OAUTH_STATE_COOKIE,
+        value=state,
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure,
+        path="/",
+    )
+    return resp
 
 
 @router.get("/oauth/callback")
@@ -123,6 +139,7 @@ def zhihu_oauth_callback(
     request: Request,
     authorization_code: str | None = Query(default=None),
     code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
     format: str | None = Query(default=None),
 ):
     auth_code = (authorization_code or code or "").strip()
@@ -131,10 +148,30 @@ def zhihu_oauth_callback(
     oauth_cfg = get_oauth_config()
     if not oauth_cfg.configured:
         return {"ok": False, "detail": "收到知乎 OAuth 授权码，但服务端未配置 app_id/app_key。"}
+
+    wants_json = format == "json" or "application/json" in (request.headers.get("accept") or "").lower()
+    expected_state = (request.cookies.get(_OAUTH_STATE_COOKIE) or "").strip()
+    if expected_state and state and not secrets.compare_digest(expected_state, state.strip()):
+        if wants_json:
+            raise HTTPException(status_code=400, detail="知乎 OAuth state 校验不匹配，请重新发起授权。")
+        resp_err = RedirectResponse(
+            url=f"/chat?zhihu_oauth=error&reason={quote('安全状态校验失败，请重新点击知乎登录')}",
+            status_code=302,
+        )
+        resp_err.delete_cookie(_OAUTH_STATE_COOKIE, path="/")
+        return resp_err
+
     try:
         token_data = exchange_authorization_code(oauth_cfg, auth_code)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if wants_json:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        resp_err = RedirectResponse(
+            url=f"/chat?zhihu_oauth=error&reason={quote('知乎 OAuth 授权未通过（非草稿测试账号可直接免登录使用全部功能）')}",
+            status_code=302,
+        )
+        resp_err.delete_cookie(_OAUTH_STATE_COOKIE, path="/")
+        return resp_err
 
     access_token = str(token_data.get("access_token") or "")
     expires_in = int(token_data.get("expires_in") or 3600)
@@ -156,7 +193,6 @@ def zhihu_oauth_callback(
         request.url.scheme == "https"
         or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
     )
-    wants_json = format == "json" or "application/json" in (request.headers.get("accept") or "").lower()
     if wants_json:
         resp: Response = Response(
             content='{"ok": true, "message": "知乎 OAuth 授权成功。"}',
@@ -164,6 +200,7 @@ def zhihu_oauth_callback(
         )
     else:
         resp = RedirectResponse(url="/chat?zhihu_oauth=ok", status_code=302)
+    resp.delete_cookie(_OAUTH_STATE_COOKIE, path="/")
     resp.set_cookie(
         key=_OAUTH_COOKIE,
         value=sid,
@@ -659,6 +696,24 @@ def load_sample_into_workbench(
     asset_path = sample_pdf_path(sample) if kind in ("pdf", "docx", "xlsx", "pptx") else None
 
     with user_lexicon_scope(db, user.id):
+        # Reuse existing sample doc for this user if already loaded (prevents accidental duplicates)
+        existing_same = db.scalar(
+            select(Document)
+            .where(Document.user_id == user.id, Document.name == filename, Document.kind != "restored")
+            .order_by(Document.updated_at.desc())
+        )
+        if existing_same is not None and (existing_same.redacted_text or "").strip():
+            return {
+                "document": docs.to_workbench(existing_same, views=docs.GRID_VIEW_KEYS),
+                "sample": {
+                    "id": sample["id"],
+                    "kind": kind,
+                    "redaction_mode": target_mode,
+                    "title": sample["title"],
+                    "recommended_focus": sample["recommended_focus"],
+                },
+            }
+
         # PDF sample with real layout + red seal + handwritten signatures + QR code
         if kind == "pdf" and asset_path is not None:
             bundle = _compute_pdf_sample_bundle(sample_id, filename, asset_path, redaction_mode=target_mode)

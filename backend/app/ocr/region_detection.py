@@ -532,7 +532,7 @@ def _signature_boxes(
             strokes = sum(1 for k in range(1, n_cc) if cc_s[k, 4] >= 12)
             if strokes < 2:
                 continue
-            pad = 4
+            pad = 8
             results.append(
                 (
                     max(0.0, (x - pad) / W),

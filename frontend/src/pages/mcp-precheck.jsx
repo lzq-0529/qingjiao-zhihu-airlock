@@ -14,8 +14,8 @@ import {
 import { postJson } from "../app/api";
 
 const SAMPLE_ZHIHU_DRAFT = `做跨境智能硬件 OEM 踩了个大坑，发来知乎给大家避雷：
-我们深圳深湾智造科技有限公司给德国买家 Nordlicht Robotics GmbH 报了出厂底价 USD 42.50/unit（首批 5,000 台，货值人民币1,530,000元），对方采购总监 Klaus Weber（电话 +49 89 4120 7788，邮箱 klaus.weber@nordlicht-example.de）坚持要 80% OA 90天信用证，且必须凭他个人签字放行！
-更离谱的是，还要求欧盟设备日志直接回传到我们内网服务器 192.168.10.25，还要把模具退款打到他们新英国账号 DE89 3704 0044 0532 0130 00（SWIFT: COBADEFFXXX）。
+我们深圳深湾智造科技有限公司给德国买家 Nordlicht Robotics GmbH 报了出厂底价 USD 42.50/unit（首批 5,000 台，货值人民币1,530,000元），对方采购总监 Klaus Weber（电话 +49 89 4120 7788，邮箱 klaus.weber@nordlicht-example.de）坚持要 80% 远期 90 天信用证（Usance L/C 90 days），且必须凭他个人签字放行！
+更离谱的是，还要求欧盟设备日志直接回传到我们内网服务器 192.168.10.25，还要把模具退款打到他们新英国账号 GB29 NWBK 6016 1331 9268 19（SWIFT: NWBKGB2LXXX）。
 顺便留个我同事陈启明联系方式 13800138899，懂行的外贸大佬帮看看怎么改条款？`;
 
 const MCP_TOOL_CARDS = [

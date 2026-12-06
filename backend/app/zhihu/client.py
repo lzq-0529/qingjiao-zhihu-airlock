@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -36,10 +37,55 @@ _CACHE_LOCK = threading.Lock()
 _ZHIDA_CACHE: dict[str, tuple[float, str]] = {}
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _QUOTA_CACHE: tuple[float, dict[str, Any]] | None = None
+_CACHE_LOADED_PATH: str | None = None
 
-_ZHIDA_CACHE_TTL_S = 6 * 3600
-_SEARCH_CACHE_TTL_S = 6 * 3600
+_ZHIDA_CACHE_TTL_S = 72 * 3600
+_SEARCH_CACHE_TTL_S = 72 * 3600
 _QUOTA_CACHE_TTL_S = 60.0
+
+
+def _cache_file_path() -> Path:
+    from ..core.config import data_dir
+
+    return data_dir() / "zhihu_api_cache.json"
+
+
+def _ensure_disk_cache_loaded_locked() -> None:
+    global _CACHE_LOADED_PATH
+    path = _cache_file_path()
+    key = str(path)
+    if _CACHE_LOADED_PATH == key:
+        return
+    _CACHE_LOADED_PATH = key
+    if not path.is_file():
+        return
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        now = time.time()
+        for k, v in (raw.get("zhida") or {}).items():
+            if isinstance(v, list) and len(v) == 2 and now - float(v[0]) < _ZHIDA_CACHE_TTL_S:
+                _ZHIDA_CACHE[str(k)] = (float(v[0]), str(v[1]))
+        for k, v in (raw.get("search") or {}).items():
+            if isinstance(v, list) and len(v) == 2 and now - float(v[0]) < _SEARCH_CACHE_TTL_S:
+                _SEARCH_CACHE[str(k)] = (float(v[0]), list(v[1]))
+    except Exception:
+        pass
+
+
+def _persist_disk_cache_locked() -> None:
+    try:
+        path = _cache_file_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        payload = {
+            "zhida": {k: [ts, val] for k, (ts, val) in _ZHIDA_CACHE.items() if now - ts < _ZHIDA_CACHE_TTL_S},
+            "search": {k: [ts, val] for k, (ts, val) in _SEARCH_CACHE.items() if now - ts < _SEARCH_CACHE_TTL_S},
+        }
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
 
 _REFUSAL_MARKERS = (
     "非常抱歉，我目前无法针对您的问题提供更多信息",
@@ -218,6 +264,28 @@ class ZhihuOpenClient:
                 payload["quota"] = quota
         return payload
 
+    def get_cached_zhida(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        model: str | None = None,
+    ) -> str | None:
+        chosen_model = (model or self.default_model).strip() or self.default_model
+        combined_user = (
+            f"{system_prompt.strip()}\n\n{user_prompt.strip()}"
+            if system_prompt.strip()
+            else user_prompt.strip()
+        )
+        cache_key = hashlib.sha256(f"{chosen_model}\n{combined_user}".encode("utf-8")).hexdigest()
+        now = time.time()
+        with _CACHE_LOCK:
+            _ensure_disk_cache_loaded_locked()
+            cached = _ZHIDA_CACHE.get(cache_key)
+            if cached and now - cached[0] < _ZHIDA_CACHE_TTL_S:
+                return cached[1]
+        return None
+
     def call_zhida(
         self,
         *,
@@ -239,41 +307,59 @@ class ZhihuOpenClient:
         now = time.time()
         if use_cache:
             with _CACHE_LOCK:
+                _ensure_disk_cache_loaded_locked()
                 cached = _ZHIDA_CACHE.get(cache_key)
                 if cached and now - cached[0] < _ZHIDA_CACHE_TTL_S:
                     return cached[1]
 
         url = f"{self.zhida_base}/v1/chat/completions"
-        payload = {
-            "model": chosen_model,
-            "messages": [{"role": "user", "content": combined_user}],
-            "stream": True,
-        }
-        try:
-            with httpx.Client(timeout=self.timeout) as client:
-                with client.stream("POST", url, json=payload, headers=self._headers()) as resp:
-                    if resp.status_code >= 400:
-                        body = resp.read().decode("utf-8", errors="replace")[:240]
-                        raise ZhihuApiError(f"知乎直答接口返回 HTTP {resp.status_code}: {body}")
-                    ct = (resp.headers.get("content-type") or "").lower()
-                    if "event-stream" in ct:
-                        content = _parse_zhida_sse_lines(resp.iter_lines())
-                    else:
-                        raw_body = resp.read().decode("utf-8", errors="replace")
-                        content = _parse_zhida_json(json.loads(raw_body))
-        except httpx.HTTPError as exc:
-            raise ZhihuApiError(f"连接知乎直答接口失败: {exc}") from exc
-        except ValueError as exc:
-            raise ZhihuApiError(f"解析知乎直答响应失败: {exc}") from exc
+        models_to_try = [chosen_model]
+        if chosen_model != "zhida-fast-1p5":
+            models_to_try.append(chosen_model)  # 1 retry on transient empty SSE stream
+
+        content = ""
+        last_exc: Exception | None = None
+        for attempt_idx, try_model in enumerate(models_to_try):
+            payload = {
+                "model": try_model,
+                "messages": [{"role": "user", "content": combined_user}],
+                "stream": True,
+            }
+            try:
+                with httpx.Client(timeout=self.timeout) as client:
+                    with client.stream("POST", url, json=payload, headers=self._headers()) as resp:
+                        if resp.status_code >= 400:
+                            body = resp.read().decode("utf-8", errors="replace")[:240]
+                            raise ZhihuApiError(f"知乎直答接口返回 HTTP {resp.status_code}: {body}")
+                        ct = (resp.headers.get("content-type") or "").lower()
+                        if "event-stream" in ct:
+                            content = _parse_zhida_sse_lines(resp.iter_lines())
+                        else:
+                            raw_body = resp.read().decode("utf-8", errors="replace")
+                            content = _parse_zhida_json(json.loads(raw_body))
+                if content:
+                    break
+            except httpx.HTTPError as exc:
+                last_exc = ZhihuApiError(f"连接知乎直答接口失败: {exc}")
+                if attempt_idx + 1 >= len(models_to_try):
+                    raise last_exc from exc
+            except ValueError as exc:
+                last_exc = ZhihuApiError(f"解析知乎直答响应失败: {exc}")
+                if attempt_idx + 1 >= len(models_to_try):
+                    raise last_exc from exc
 
         if not content:
+            if last_exc is not None:
+                raise last_exc
             raise ZhihuApiError("知乎直答返回结构中未找到有效文本内容")
         if any(marker in content for marker in _REFUSAL_MARKERS) and len(content) < 120:
             raise ZhihuApiError(f"知乎直答触发安全拒答回执：{content}")
 
         if use_cache:
             with _CACHE_LOCK:
+                _ensure_disk_cache_loaded_locked()
                 _ZHIDA_CACHE[cache_key] = (time.time(), content)
+                _persist_disk_cache_locked()
         return content
 
     def zhihu_search(
@@ -293,6 +379,7 @@ class ZhihuOpenClient:
         now = time.time()
         if use_cache:
             with _CACHE_LOCK:
+                _ensure_disk_cache_loaded_locked()
                 cached = _SEARCH_CACHE.get(cache_key)
                 if cached and now - cached[0] < _SEARCH_CACHE_TTL_S:
                     return list(cached[1])
@@ -361,7 +448,9 @@ class ZhihuOpenClient:
             )
         if use_cache and normalized:
             with _CACHE_LOCK:
+                _ensure_disk_cache_loaded_locked()
                 _SEARCH_CACHE[cache_key] = (time.time(), list(normalized))
+                _persist_disk_cache_locked()
         return normalized
 
 
@@ -392,11 +481,12 @@ def _safe_int(value: Any) -> int:
 
 
 def clear_zhihu_caches() -> None:
-    global _QUOTA_CACHE
+    global _QUOTA_CACHE, _CACHE_LOADED_PATH
     with _CACHE_LOCK:
         _ZHIDA_CACHE.clear()
         _SEARCH_CACHE.clear()
         _QUOTA_CACHE = None
+        _CACHE_LOADED_PATH = None
 
 
 def get_zhihu_client() -> ZhihuOpenClient:

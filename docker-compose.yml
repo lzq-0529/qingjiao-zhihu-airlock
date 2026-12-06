@@ -1,0 +1,18 @@
+services:
+  qingjiao-zhihu-airlock:
+    build: .
+    ports:
+      - "8768:8768"
+    environment:
+      - SZZZ_HACKATHON_OPEN_DEMO=1
+      - SZZZ_DATA_DIR=/data
+      - ZHIHU_ACCESS_SECRET=${ZHIHU_ACCESS_SECRET:-}
+      - ZHIHU_OAUTH_APP_ID=${ZHIHU_OAUTH_APP_ID:-}
+      - ZHIHU_OAUTH_APP_KEY=${ZHIHU_OAUTH_APP_KEY:-}
+      - ZHIHU_OAUTH_REDIRECT_URI=${ZHIHU_OAUTH_REDIRECT_URI:-http://localhost:8768/api/zhihu/oauth/callback}
+    volumes:
+      - qingjiao_data:/data
+    restart: unless-stopped
+
+volumes:
+  qingjiao_data:

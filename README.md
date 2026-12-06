@@ -2,128 +2,174 @@
   <img src="docs/images/hackathon-s3-cover-16x9.png" alt="青椒智能脱敏：外贸涉密审单与合规出海AI" width="100%">
 </p>
 
-<h1 align="center">青椒智能脱敏：外贸涉密审单与合规出海AI</h1>
+<h1 align="center">青椒智能脱敏：外贸涉密审单与合规出海 AI</h1>
 
 <p align="center">
   <strong>知乎黑客松 S3（湾区共创季）· AI × 出海赛道参赛作品</strong><br>
-  生产级全格式本地可逆脱敏平台（Word / Excel / PPT / PDF 原位涂黑与印章 / 扫描件 OCR + 30+ 中英跨境字段）× <strong>知乎直答安全审单气闸</strong> × <strong>知乎高赞避坑实录</strong> × <strong>防开盒社区回流</strong>
+  五格式 × 三模式本地脱敏工作台（PDF 红章/手写签名/二维码涂黑 · Word/Excel 占位符 · PPT 涂黑 · TXT 星号）× <strong>知乎直答安全审单与 Fail-Closed 还原</strong> × <strong>标准 Streamable HTTP MCP 发文隐私安检门</strong>
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-0f766e.svg"></a>
-  <img alt="Track" src="https://img.shields.io/badge/Zhihu%20Hackathon%20S3-AI%20%C3%97%20%E5%87%BA%E6%B5%B7-1a73e8.svg">
-  <img alt="Bilingual" src="https://img.shields.io/badge/Region%20Packs-CN%20%2B%20Global%20EN-12a150.svg">
+  <a href="https://hackathon.qingjiaolab.com"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-hackathon.qingjiaolab.com-1a73e8.svg"></a>
+  <a href="https://hackathon.qingjiaolab.com/mcp"><img alt="MCP" src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2Fmcp-0f766e.svg"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-12a150.svg"></a>
   <img alt="Leak" src="https://img.shields.io/badge/Outbound%20PII%20Leak-0%25-12a150.svg">
 </p>
 
+- **免登录在线体验**：https://hackathon.qingjiaolab.com （首次打开即自动预载 5 份已脱敏多格式示例文件，已直连知乎开放平台实时 API）
+- **公开 MCP 端点**：`POST https://hackathon.qingjiaolab.com/mcp`（标准 JSON-RPC 2.0 Streamable HTTP，支持 Claude / Cursor / Codex / OpenClaw 直接接入）
+
 ---
 
-## 核心亮点
+## 核心能力与四大工作区
 
-1. **真刀真枪的生产级全格式本地脱敏工作台**
-   - 原生支持 **Word（`.docx`）、Excel（`.xlsx`）、PowerPoint（`.pptx`）、PDF（含原位替换、真涂黑、印章识别涂黑）、图片、扫描件 OCR、TXT、Markdown**；
-   - 内置 **30+ 类中文与跨国敏感字段识别**（含人名、机构全简称、地址、案号、律师执业证、统一社会信用代码、身份证、银行卡、金额、IP，以及 **ISO 13616 IBAN Mod-97、ISO 9362 SWIFT/BIC、E.164 国际电话、外币底价、欧盟 VAT / PO / 提单号**）；
-   - **完整中英双语区域包**：一套代码支持中文版（`SZZZ_REGION=cn`）与海外英文版（`SZZZ_REGION=global` + `i18n/`），完美贴合大湾区出海场景。
-2. **四栏人机协同复核（人判定永不丢失）**
-   - 静谧极简四栏工作台：左侧文件与实时日志栏、中间原文高亮与脱敏预览同步滚动、右侧按类型分组折叠确认/排除/白名单/划词补录/类型锁定。
-3. **深度融合知乎开放平台（`developer.zhihu.com`）三大闭环**
-   - **知乎直答安全审单 + Fail-Closed 熔断还原**：出境前 `verify_zero_leak()` 强制校验 0 处原文泄漏 → 仅发送占位符文稿给 **知乎直答 Agent（`zhida-thinking-1p5`）** 排雷（L/C 软条款、OA/D/P 拒付、BEC 诈骗、OEM 模具 IP、GDPR 跨境罚款）→ 本地 1 秒严格还原；内置 **「模拟 AI 篡改占位符」** 按钮一键演示 **Fail-Closed 熔断报警**！
-   - **知乎真实避坑实录（零隐私风险词检索）**：自动抽取无隐私风险标签调用 `zhihu_search` 匹配知乎高赞一线外贸/法务答主实录（带原链回流知乎）；若误输入原合同客户名则 `422` 实时拦截。
-   - **一键生成「防开盒知乎求助 / 案例复盘帖」**：自动将占位符转为自然可读代称 + 附零泄漏审计签章，让外贸/法务一线专家放心在知乎讨论真实案例。
+### 1. 文件脱敏（五格式 × 三模式 × 视觉印签原位遮盖）
+- **开箱即用**：首次进入工作台自动在左侧文件列表预载 5 份 100% 虚构的已脱敏跨境业务文件（均带 `示例-` 前缀），点击即看「原件预览 / 脱敏预览」双视图对照：
+  - **`示例-PDF涂黑-跨境OEM合同(含红章签名).pdf`**：默认 **涂黑 (`black_box`)**，同步识别并原位遮盖 37 处文本敏感项 + **红色圆形公章 + 2 处蓝黑手写签名 + 查验二维码**；
+  - **`示例-Word占位符-跨境代理保密协议.docx`**：默认 **占位符 (`placeholder`)**，完整保留双语表格排版，支持一键「还原当前文件」；
+  - **`示例-Excel占位符-跨境客户底价表.xlsx`**：默认 **占位符 (`placeholder`)**，启用商业级**按表头整列规则 + 备注 IP 识别**，5 行 × 8 个敏感列共 42 处零漏遮；
+  - **`示例-PPT涂黑-出海Q4大客户复盘.pptx`**：默认 **涂黑 (`black_box`)**，3 页商业复盘幻灯片 22 处敏感项原位涂黑；
+  - **`示例-TXT星号-跨境售后风控日志.txt`**：默认 **星号 (`asterisk`)**，27 处客户姓名、手机、邮箱、地址、身份证、英国诈骗 IBAN/SWIFT 与服务器 IP 精准打码。
+- **全管线统一跨境识别**：无论是预载示例还是用户直接点「文件脱敏」上传的自定义文档，均自动启用 **30+ 类中英字段 + 跨境 ISO 校验**（IBAN Mod-97、SWIFT/BIC、欧盟 VAT、E.164 国际电话、外币报价、PO/BL/TK 单号、银行支行、法院、IPv4）。
+
+### 2. 知乎直答审单（零泄漏出境 + Fail-Closed 还原 + 商号词干拦截）
+- **任意模式无缝审单**：即便文件在工作台展示为涂黑（PDF/PPT）或星号（TXT），发往知乎直答时也会在本地自动构造可逆 `{{类型_编号}}` 气闸文本，出境前 `verify_zero_leak()` 强制核验 **0 处原文泄漏**。
+- **实时流式审单 & 后台保活**：直连知乎开放平台 `POST /v1/chat/completions`（`zhida-thinking-1p5` SSE 流式 + 72 小时磁盘持久化缓存），审单过程中切换其他标签页绝不中断，顶栏实时显示后台进度脉冲。
+- **秒级 Fail-Closed 防错熔断**：内置 **「测试防错拦截（秒级演练）」** 按钮，本地毫秒级注入被篡改占位符（`{{机构_9999}}`、`{{银行账号_8888}}`），不烧配额立即演示严格校验熔断，并支持一键切回正常还原报告。
+- **零隐私知乎同行避坑实录**：调用 `GET /api/v1/content/zhihu_search` 匹配高赞外贸/涉外法务实战回答；若在搜索框输入原合同客户名或其商号词干（如 `Nordlicht`、`深湾智造`、`Klaus`），隐私气闸实时返回 **`HTTP 422` 拦截**。
+- **一键防开盒发知乎**：弹窗将脱敏文档转为自然可读化名（`某合作企业A / 对接人甲`）并附零泄漏取证签章，方便一线从业者放心在知乎公开求助。
+
+### 3. MCP 发文体检（写知乎 / 接 AI Agent 前的隐私安检门）
+- **在线双栏高亮去敏**：粘贴知乎文章/想法草稿，点击扫描后上方原稿与下方去敏稿均彩色高亮全部敏感词，支持「自然化名 / 星号遮盖 / 可逆占位符」三档切换。
+- **公开标准 MCP Server（`POST /mcp`）**：实现 `initialize` / `tools/list` / `tools/call` / `ping`，暴露 4 个可直接被 Agent 调用的工具（已加 10 MB 包体限制与 60 req/min 限流）：
+  1. `check_sensitive_info` — 发文/发 AI 前扫描 30+ 类敏感信息
+  2. `redact_for_publish` — 一键自然化名 / 星号 / 占位符去敏
+  3. `redact_pdf_or_document` — Base64 PDF/文本文档全要素脱敏（含红章/签名/二维码）
+  4. `restore_ai_reply` — Fail-Closed 严格还原 AI 回复
+
+```json
+{
+  "mcpServers": {
+    "qingjiao-redact": {
+      "type": "http",
+      "url": "https://hackathon.qingjiaolab.com/mcp"
+    }
+  }
+}
+```
+
+### 4. 知乎 OAuth 2.0 & 移动端响应式适配
+- 完整对接 `openapi.zhihu.com` OAuth 2.0 授权流程（含 `HttpOnly` state CSRF 防护与优雅降级提示），同时在黑客松评审期支持免登录一键体验。
+- 完整适配桌面端（`1280px+`）与移动端（`390×844`），在知乎 App 内点击链接可无横向溢出流畅浏览。
 
 ---
 
 ## 系统架构与实机界面
 
 <p align="center">
-  <img src="docs/images/hackathon-s3-architecture.png" alt="系统架构图" width="100%">
+  <img src="docs/images/hackathon-s3-architecture.png" alt="系统架构与全格式隐私气闸安全边界" width="100%">
 </p>
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pro-shot-1-workbench.png" alt="四栏全格式本地脱敏工作台"><br>
-      <sub><b>① 生产级四栏全格式脱敏工作台（跨境 OEM 合同实时高亮与分组复核）</b></sub>
+      <img src="docs/images/pro-shot-1-workbench.png" alt="文件脱敏首屏五份已脱敏示例与PDF红章签名高亮"><br>
+      <sub><b>① 文件脱敏工作台：首屏自动就绪 5 份已脱敏示例，PDF 红章/双签名/二维码精准标定</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/pro-shot-2-zhida.png" alt="知乎直答安全审单与 100% 严格还原"><br>
-      <sub><b>② 安全问知乎直答 Agent + 零泄漏出境校验 + 本地 1 秒严格还原</b></sub>
+      <img src="docs/images/pro-shot-1b-pdf-blackbox.png" alt="PDF原位涂黑脱敏预览"><br>
+      <sub><b>①-B PDF 脱敏预览：37 处文本敏感项 + 红章/手写签名/二维码 100% 原位涂黑 0 残留</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pro-shot-3-fail-closed.png" alt="Fail-Closed 篡改熔断报警"><br>
-      <sub><b>②-B Fail-Closed 安全熔断：拦截 AI 篡改占位符，杜绝残缺脏合同</b></sub>
+      <img src="docs/images/pro-shot-2-zhida.png" alt="知乎直答实时审单与本地无损还原"><br>
+      <sub><b>② 知乎直答审单：实时调用 zhida-thinking-1p5，绿色高亮展示本地自动还原的真实名称</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/pro-shot-4-pitfalls.png" alt="知乎真实避坑实录"><br>
-      <sub><b>③ 零隐私风险词检索知乎高赞避坑实录（带原链回流知乎）</b></sub>
+      <img src="docs/images/pro-shot-3-fail-closed.png" alt="秒级Fail-Closed防错熔断演练"><br>
+      <sub><b>②-B Fail-Closed 秒级防错拦截：AI 改坏占位符立即熔断，支持一键返回正常报告</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pro-shot-4-pitfalls.png" alt="知乎高赞避坑实录与商号词干422拦截"><br>
+      <sub><b>③ 知乎同行避坑实录：输入原合同商号简称（如 Nordlicht）实时触发 422 拦截</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pro-shot-5-mcp.png" alt="MCP发文体检上下双栏高亮与JSON-RPC实测"><br>
+      <sub><b>④ MCP 发文体检：上下双栏高亮去敏 + 右侧在线实测标准 JSON-RPC POST /mcp</b></sub>
     </td>
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/images/pro-shot-5-safepost.png" alt="一键防开盒发知乎" width="90%"><br>
-  <sub><b>④ 一键生成「防开盒知乎安全求助帖」（自然代称 + 零泄漏取证签章）</b></sub>
-</p>
-
 ---
 
-## 快速启动（支持中文版 / 海外英文版）
+## 本地一键复现
 
-环境要求：Python 3.11+、Node.js 20+。
+### 方式 A：Docker Compose（推荐）
 
 ```bash
-# 1. 安装后端依赖
+git clone https://github.com/lzq-0529/qingjiao-zhihu-airlock.git
+cd qingjiao-zhihu-airlock
+cp .env.example .env   # 可选：填入 ZHIHU_ACCESS_SECRET 开启知乎实时 API；留空即可免密钥体验完整闭环
+docker compose up --build
+# 访问 http://127.0.0.1:8768
+```
+
+### 方式 B：本地 Python + Node 快速运行（轻量依赖，无需 GPU）
+
+环境要求：Python 3.11+、Node.js 20+（如需本地 Word/PPT 版式转 PDF 预览，可选装 LibreOffice）。
+
+```bash
+# 1. 安装轻量后端依赖
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-# 可选：启用本地中文 RaNER / 扫描件 OCR
-# .venv/bin/pip install -r requirements-ner.txt -r requirements-pdf.txt
+# 可选：启用本地中文 NER 模型（RaNER）
+# .venv/bin/pip install -r requirements-ner.txt
 
-# 2. 构建前端（中文版 + 海外英文版）
+# 2. 构建前端
 cd ../frontend
 npm ci
-npm run build                                        # 构建中文版 -> frontend/dist
-VITE_EDITION=global VITE_OUT_DIR=dist-global npm run build  # 构建英文出海版 -> frontend/dist-global
+npm run build
 
-# 3. 配置环境变量并启动（不填 ZHIHU_ACCESS_SECRET 亦可免密钥离线演示）
+# 3. 启动服务（默认开放演示模式 SZZZ_HACKATHON_OPEN_DEMO=1）
 cd ..
 cp .env.example .env
 chmod +x start.sh
-./start.sh                                           # 默认 http://127.0.0.1:8765
-# 启动英文出海版：SZZZ_REGION=global ./start.sh
+./start.sh
 ```
 
-## 运行自动化测试
+### 运行自动化测试（含五格式零泄漏、英文词边界、商号词干拦截与 MCP 校验）
 
 ```bash
 cd backend
-SZZZ_LEXICON_ISOLATE=1 .venv/bin/python -m unittest tests.api.test_zhihu_airlock tests.api.test_review_workflow -v
+SZZZ_LEXICON_ISOLATE=1 .venv/bin/python -m unittest tests.api.test_zhihu_airlock -v
 ```
 
-## 目录结构
+---
 
-```text
-qingjiao-zhihu-airlock/
-├── backend/
-│   ├── app/
-│   │   ├── zhihu/           # [S3 新增] 知乎直答安全气闸、零隐私避坑搜索、防开盒发帖、OAuth 2.0
-│   │   ├── api/routers/     # zhihu.py + workbench.py / documents.py / chat.py / auth.py / redaction_config.py
-│   │   ├── recognition/     # 中英双语 NER（RaNER / GLiNER）+ 30+ 类结构化与跨境规则引擎
-│   │   ├── formats/         # Word / Excel / PPT / PDF（原位替换 & 涂黑 & 印章）/ 图片解析引擎
-│   │   ├── domain/          # 映射表、词库、Fail-Closed 严格还原器、策略与高亮调色板
-│   │   ├── ocr/             # 本地扫描件 OCR 与手写体解析
-│   │   └── services/        # DocumentService / Engine / Batch / Jobs / ChatAgent
-│   └── tests/               # 核心单测 + 知乎气闸全链路集成测试
-├── frontend/                # React + Vite 生产级四栏工作台 + 知乎气闸三页闭环（skin.css）
-├── i18n/                    # 完整海外英文国际化语言包与 Babel 编译翻译插件
-├── docs/                    # 架构与 S3 开发日志、16:9 封面与高清实机截图
-├── .env.example
-├── start.sh
-└── LICENSE                  # Apache-2.0
-```
+## 环境变量说明
 
-## License
+| 变量名 | 是否必填 | 说明 |
+| :--- | :---: | :--- |
+| `SZZZ_HACKATHON_OPEN_DEMO` | 推荐设为 `1` | 开启黑客松免登录体验模式并自动预载 5 份已脱敏多格式示例 |
+| `SZZZ_DATA_DIR` | 可选 | 本地 SQLite、脱敏文档与知乎 API 磁盘缓存目录（默认 `./data`） |
+| `ZHIHU_ACCESS_SECRET` | 可选 | 知乎数据开放平台（`developer.zhihu.com`）密钥；留空时自动启用离线演示回放 |
+| `ZHIHU_ZHIDA_MODEL` | 可选 | 直答模型名，默认 `zhida-thinking-1p5` |
+| `ZHIHU_OAUTH_APP_ID` / `ZHIHU_OAUTH_APP_KEY` / `ZHIHU_OAUTH_REDIRECT_URI` | 可选 | 知乎 OAuth 2.0 登录凭据 |
 
-本项目采用 [Apache License 2.0](LICENSE) 开源。
+---
+
+## 开源许可与第三方组件合规声明
+
+本项目源码（青椒自研脱敏引擎、知乎安全气闸、Streamable HTTP MCP 服务与 React 前端）采用 **[Apache License 2.0](LICENSE)** 开源。项目中集成的关键第三方开源组件许可证透明披露如下：
+
+| 组件 | 用途 | 许可证 |
+| :--- | :--- | :--- |
+| FastAPI / Uvicorn / HTTPX / SQLAlchemy / React / Vite | Web 服务与前端界面 | MIT / BSD-3-Clause |
+| `python-docx` / `pypdf` / `Pillow` / `opencv-python-headless` | Office 解析、图像处理与印章/签名检测 | MIT / BSD / Apache-2.0 |
+| `PyMuPDF` (`fitz`) & `PyMuPDF4LLM` | PDF 原位涂黑改写与文本版面提取 | **AGPL-3.0**（商用闭源分发需遵守 AGPL-3.0 或获取 Artifex 商业授权） |
+| `PDF.js` | 浏览器端 PDF 预览渲染 | Apache-2.0 |
+| `ModelScope RaNER`（可选本地模型） | 中文命名实体识别增强（默认未强制安装） | Apache-2.0 |

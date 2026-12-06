@@ -17,8 +17,10 @@ import base64
 import json
 import re
 import tempfile
+import threading
+import time
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Literal
 
@@ -51,10 +53,20 @@ _TRADE_NO_RE = re.compile(r"(?<![A-Za-z0-9])(?:PO|BL|B/L|INV|AWB|TK)-[A-Z0-9]{2,
 _EU_VAT_RE = re.compile(r"(?i)VAT\s*(?:No\.?|ID)?\s*[:：#]?\s*([A-Z]{2}\d{8,12})\b")
 _EN_CORP_RE = re.compile(r"\b([A-Z][A-Za-z0-9&.-]*(?:\s+[A-Z][A-Za-z0-9&.-]*){0,5}\s+(?:GmbH|LLC|Inc\.?|Ltd\.?|Co\.,?\s*Ltd\.?|Corp\.?))\b")
 _EN_NAME_CTX_RE = re.compile(
-    r"(?i)(?:From|To|Dear|采购总监|采购对接人|客户联系人|经办人|对接人|Director|Contact|Handler|由|代表|Signed by)[\s:：|]*([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})(?![A-Za-z])"
+    r"(?:(?i:\bFrom\b|\bTo\b|\bDear\b|\bDirector\b|\bContact\b|\bHandler\b|\bSigned by\b)|采购总监|采购对接人|客户联系人|经办人|对接人|由|代表)(?:\s*[:：|]\s*|\s+)([A-Z][a-z]{1,20}\s+[A-Z][a-z]{1,20})(?![A-Za-z])"
 )
+_EN_PERSON_STOPWORDS = {
+    "long beach", "quality chargeback", "california prop", "payment term", "payment terms",
+    "procurement director", "data compliance", "supply agreement", "inspection certificate",
+    "bank account", "united kingdom", "united states", "hong kong", "new york", "san francisco",
+    "los angeles", "cross border", "pacific crest", "home goods", "nordlicht robotics",
+    "shenzhen shenwan", "guangzhou lingnan", "governing law", "buyer signature", "supplier signature",
+}
 _CN_NAME_CTX_RE = re.compile(
-    r"(?:(?:卖方对接人|买方对接人|甲方对接人|乙方对接人|采购对接人|我方经办人|经办人|对接人|联系人|同事|签字|法定代表人|项目负责人)(?:[：:|][ \t]*|\r?\n\t)|管辖[。.]\s*)([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:|1]|联系|$)"
+    r"(?:(?:卖方对接人|买方对接人|甲方对接人|乙方对接人|采购对接人|我方经办人|经办人|对接人|联系人|同事|签字|法定代表人|项目负责人)(?:[：:|][ \t]*|\r?\n\t)|(?:我同事|同事)[ \t]*|管辖[。.]\s*)([\u4e00-\u9fff]{2,4})(?=[（(\s，,。：:|1联电手邮]|$)"
+)
+_CN_ORG_PREFIX_STRIP_RE = re.compile(
+    r"^(?:须实时回传至|模具开发费由|我们|我司|贵司|对方|卖方|买方|甲方|乙方|由|给|至|向|与|及|把)[：:（(\s]*(.+)$"
 )
 _CN_PERSON_STOPWORDS = {
     "卖方", "买方", "甲方", "乙方", "项目总监", "采购总监", "授权代表", "委托代理",
@@ -175,6 +187,27 @@ def merge_crossborder_entities(text: str, existing_items: list[EntityItem]) -> l
                     rule_id=cur.rule_id,
                     custom_type_id=cur.custom_type_id,
                 )
+        elif cur.entity_type == "ORGANIZATION":
+            m_pref = _CN_ORG_PREFIX_STRIP_RE.match(cur.original_text)
+            if m_pref:
+                stripped = m_pref.group(1).rstrip("）)")
+                if len(stripped) >= 4 and cur.original_text.find(stripped) > 0:
+                    delta = cur.original_text.find(stripped)
+                    cur = EntityItem(
+                        id=cur.id,
+                        original_text=stripped,
+                        redacted_text=cur.redacted_text,
+                        entity_type=cur.entity_type,
+                        source=cur.source,
+                        confidence=cur.confidence,
+                        start=cur.start + delta,
+                        end=cur.start + delta + len(stripped),
+                        confirmed=cur.confirmed,
+                        role=cur.role,
+                        field_name=cur.field_name,
+                        rule_id=cur.rule_id,
+                        custom_type_id=cur.custom_type_id,
+                    )
         kept_existing.append(cur)
     extra: list[EntityItem] = []
 
@@ -241,7 +274,7 @@ def merge_crossborder_entities(text: str, existing_items: list[EntityItem]) -> l
         _add(m.start(1), m.start(1) + len(val), "ORGANIZATION", "crossborder_en_org")
     for m in _EN_NAME_CTX_RE.finditer(norm_text):
         val = m.group(1).strip()
-        if val.lower() not in {"long beach", "quality chargeback", "california prop", "payment term", "procurement director"}:
+        if val.lower() not in _EN_PERSON_STOPWORDS:
             _add(m.start(1), m.start(1) + len(val), "PERSON", "crossborder_en_person")
     for m in _CN_NAME_CTX_RE.finditer(norm_text):
         val = m.group(1).strip()
@@ -678,6 +711,27 @@ def execute_mcp_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
 mcp_router = APIRouter(tags=["mcp"])
 
+_MCP_MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB hard cap on public /mcp requests
+_MCP_RATE_WINDOW_S = 60.0
+_MCP_RATE_MAX_REQ = 60
+_MCP_RATE_LOCK = threading.Lock()
+_MCP_RATE_HITS: dict[str, list[float]] = defaultdict(list)
+
+
+def _check_mcp_rate_limit(client_ip: str) -> bool:
+    now = time.monotonic()
+    with _MCP_RATE_LOCK:
+        hits = [t for t in _MCP_RATE_HITS[client_ip] if now - t < _MCP_RATE_WINDOW_S]
+        if len(hits) >= _MCP_RATE_MAX_REQ:
+            _MCP_RATE_HITS[client_ip] = hits
+            return False
+        hits.append(now)
+        _MCP_RATE_HITS[client_ip] = hits
+        if len(_MCP_RATE_HITS) > 2048:
+            for ip in [k for k, v in _MCP_RATE_HITS.items() if not v or now - v[-1] > _MCP_RATE_WINDOW_S]:
+                _MCP_RATE_HITS.pop(ip, None)
+        return True
+
 
 @mcp_router.get("/mcp")
 def mcp_discovery():
@@ -686,6 +740,7 @@ def mcp_discovery():
         "protocolVersion": MCP_PROTOCOL_VERSION,
         "serverInfo": MCP_SERVER_INFO,
         "endpoint": "/mcp",
+        "limits": {"max_body_mb": 10, "rate_limit_per_min": _MCP_RATE_MAX_REQ},
         "tools": [
             {"name": t["name"], "description": t["description"]}
             for t in MCP_TOOLS
@@ -695,8 +750,20 @@ def mcp_discovery():
 
 @mcp_router.post("/mcp")
 async def mcp_jsonrpc(request: Request):
+    client_ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "local")).split(",")[0].strip()
+    if client_ip not in {"testclient", "127.0.0.1", "::1"} and not _check_mcp_rate_limit(client_ip):
+        return JSONResponse(
+            status_code=429,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32005, "message": "Rate limit exceeded (60 req/min)"}},
+        )
+    raw_bytes = await request.body()
+    if len(raw_bytes) > _MCP_MAX_BODY_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32004, "message": "Payload too large (max 10 MB)"}},
+        )
     try:
-        body = await request.json()
+        body = json.loads(raw_bytes.decode("utf-8"))
     except Exception:
         return JSONResponse(
             status_code=400,

@@ -385,6 +385,75 @@ class ZhihuAirlockIntegrationTests(unittest.TestCase):
         self.assertIn("PDF涂黑", docs_list[0]["name"])
         self.assertEqual(docs_list[0]["id"], first.json()["primary_document_id"])
 
+    def test_p0_regressions_mcp_draft_english_words_stem_guard_and_standard_upload(self) -> None:
+        self.assertEqual(self.client.post("/api/auth/guest").status_code, 200)
+
+        # P0-2: MCP default draft must NOT leak 陈启明 and must NOT swallow '我们'
+        mcp_draft = (
+            "做跨境智能硬件 OEM 踩了个大坑，发来知乎给大家避雷：\n"
+            "我们深圳深湾智造科技有限公司给德国买家 Nordlicht Robotics GmbH 报了出厂底价 USD 42.50/unit（首批 5,000 台，货值人民币1,530,000元），"
+            "对方采购总监 Klaus Weber（电话 +49 89 4120 7788，邮箱 klaus.weber@nordlicht-example.de）坚持要 80% 远期 90 天信用证（Usance L/C 90 days），且必须凭他个人签字放行！\n"
+            "更离谱的是，还要求欧盟设备日志直接回传到我们内网服务器 192.168.10.25，还要把模具退款打到他们新英国账号 GB29 NWBK 6016 1331 9268 19（SWIFT: NWBKGB2LXXX）。\n"
+            "顺便留个我同事陈启明联系方式 13800138899，懂行的外贸大佬帮看看怎么改条款？"
+        )
+        res = self.client.post("/api/zhihu/precheck", json={"text": mcp_draft, "style": "natural"})
+        self.assertEqual(res.status_code, 200, res.text)
+        data = res.json()
+        safe = data["safe_text"]
+        self.assertTrue(data["zero_leak_verified"])
+        self.assertNotIn("陈启明", safe)
+        self.assertNotIn("深圳深湾智造科技有限公司", safe)
+        self.assertNotIn("GB29 NWBK 6016 1331 9268 19", safe)
+        self.assertNotIn("NWBKGB2LXXX", safe)
+        self.assertIn("我们某合作企业", safe)
+
+        # P0-3: English email must NOT split 'total invoice' / 'from this invoice' / 'sample tooling deposit'
+        en_email = (
+            "From: Sarah Miller <sarah.miller@pacificcrest-example.com>\n"
+            "Dear Li Mingyuan (李明远),\n"
+            "Regarding total invoice USD 86,400.00 deducted from this invoice, "
+            "please refund the sample tooling deposit of USD 6,200.00 to our new UK treasury account "
+            "GB29 NWBK 6016 1331 9268 19 (SWIFT: NWBKGB2LXXX)."
+        )
+        en_res = self.client.post("/api/zhihu/precheck", json={"text": en_email, "style": "natural"})
+        self.assertEqual(en_res.status_code, 200, en_res.text)
+        en_safe = en_res.json()["safe_text"]
+        self.assertIn("total invoice", en_safe)
+        self.assertIn("from this invoice", en_safe)
+        self.assertIn("sample tooling deposit", en_safe)
+        self.assertIn("to our new UK treasury account", en_safe)
+        self.assertNotIn("Sarah Miller", en_safe)
+        self.assertNotIn("Li Mingyuan", en_safe)
+        self.assertNotIn("李明远", en_safe)
+        self.assertNotIn("GB29 NWBK 6016 1331 9268 19", en_safe)
+
+        # P0-6 & P0-7: PDF Seller/Buyer structured lines + partial stem blocking ('Nordlicht', '深湾智造')
+        preload = self.client.post("/api/zhihu/samples/preload-all")
+        self.assertEqual(preload.status_code, 200, preload.text)
+        pdf_id = preload.json()["primary_document_id"]
+        audit = self.client.post(f"/api/zhihu/documents/{pdf_id}/audit", json={"focus": "审单", "simulate_tamper": False})
+        self.assertEqual(audit.status_code, 200, audit.text)
+        outbound = audit.json()["outbound_text"]
+        self.assertIn("【卖方】", outbound)
+        self.assertIn("【买方】", outbound)
+
+        for leaked_stem in ("Nordlicht 拒付", "深湾智造 违约", "Klaus 签字"):
+            blk = self.client.post(f"/api/zhihu/documents/{pdf_id}/pitfalls", json={"custom_query": leaked_stem})
+            self.assertEqual(blk.status_code, 422, f"Expected 422 for {leaked_stem}, got {blk.status_code}")
+
+        # P1-1: Standard /api/redact-text upload path must ALSO catch cross-border IBAN/SWIFT/USD/VAT
+        std = self.client.post(
+            "/api/redact-text",
+            json={
+                "text": "Buyer Nordlicht Robotics GmbH (VAT No.: DE298471653) IBAN DE89 3704 0044 0532 0130 00 SWIFT COBADEFFXXX price USD 42.50/unit",
+                "enable_raner": False,
+            },
+        )
+        self.assertEqual(std.status_code, 200, std.text)
+        std_out = std.json()["redacted_text"]
+        for secret in ("Nordlicht Robotics GmbH", "DE298471653", "DE89 3704 0044 0532 0130 00", "COBADEFFXXX", "42.50"):
+            self.assertNotIn(secret, std_out, f"Standard upload missed crossborder secret: {secret}")
+
 
 if __name__ == "__main__":
     unittest.main()

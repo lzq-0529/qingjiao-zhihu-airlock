@@ -15,8 +15,10 @@ import { WorkbenchActivityProvider, useWorkbenchActivity } from "../features/wor
 import { QueueNavHint } from "../features/documents/file-queue";
 import { resetDocumentLibrary } from "../features/documents/document-library";
 
-// Module-level guard prevents duplicate preload calls across route redirects or remounts
-const _preloadedUsers = new Set();
+// Module-level promise cache prevents duplicate preload calls AND ensures route redirects
+// never mark preloadReady=true while the initial preload-all request is still in flight.
+const _preloadPromises = new Map();
+const _preloadDoneUsers = new Set();
 
 export function AppShell() {
   return (
@@ -42,6 +44,7 @@ function ShellFrame() {
 
   const [zhihuStatus, setZhihuStatus] = useState(null);
   const [preloadingSamples, setPreloadingSamples] = useState(false);
+  const [preloadReady, setPreloadReady] = useState(() => Boolean(user?.id && _preloadDoneUsers.has(user.id)));
   const [workbenchKey, setWorkbenchKey] = useState(0);
   const [selectedDocId, setSelectedDocId] = useState("");
   const [selectedFocus, setSelectedFocus] = useState("");
@@ -63,12 +66,16 @@ function ShellFrame() {
   }, [location.search]);
 
   useEffect(() => {
-    getJson("/api/zhihu/status")
+    getJson("/api/zhihu/status?include_quota=true")
       .then((data) => {
         setZhihuStatus(data || null);
-        if (new URLSearchParams(window.location.search).get("zhihu_oauth") === "ok") {
+        const params = new URLSearchParams(window.location.search);
+        const oauthState = params.get("zhihu_oauth");
+        if (oauthState === "ok") {
           const name = data?.oauth_profile?.name;
           notify(name ? `知乎账号已连接：${name}` : "知乎 OAuth 账号授权成功");
+        } else if (oauthState === "error") {
+          notify(params.get("reason") || "知乎 OAuth 授权未完成，您可直接免登录使用全部功能");
         }
       })
       .catch(() => {});
@@ -95,16 +102,39 @@ function ShellFrame() {
     }
   }, [notify]);
 
-  // On a brand-new empty session, automatically preload all 5 already-redacted demo files
-  // (PDF/PPT blackout, Word/Excel placeholder, TXT asterisk) right into the file list.
+  // On a brand-new empty session, hold mounting RedactWorkbench until preload-all resolves
+  // so it NEVER races into empty `示例文本.txt` draft in localStorage.
   useEffect(() => {
-    if (!user?.id || _preloadedUsers.has(user.id)) return;
-    _preloadedUsers.add(user.id);
+    if (!user?.id) return;
+    if (_preloadDoneUsers.has(user.id)) {
+      setPreloadReady(true);
+      return;
+    }
     let cancelled = false;
-    postJson("/api/zhihu/samples/preload-all", {})
+    setPreloadReady(false);
+    let promise = _preloadPromises.get(user.id);
+    if (!promise) {
+      promise = postJson("/api/zhihu/samples/preload-all", {})
+        .then((res) => {
+          _preloadDoneUsers.add(user.id);
+          return res;
+        })
+        .catch((err) => {
+          _preloadPromises.delete(user.id);
+          throw err;
+        });
+      _preloadPromises.set(user.id, promise);
+    }
+    promise
       .then((res) => {
         if (cancelled) return;
         if (res?.preloaded) {
+          try {
+            window.localStorage.removeItem("szzz.activeDocId");
+            window.localStorage.removeItem(`szzz.activeDocId.${user.id}`);
+          } catch {
+            /* ignore */
+          }
           resetDocumentLibrary();
           setWorkbenchKey((k) => k + 1);
         }
@@ -114,9 +144,10 @@ function ShellFrame() {
         if (res?.recommended_focus) {
           setSelectedFocus((prev) => prev || res.recommended_focus);
         }
+        setPreloadReady(true);
       })
       .catch(() => {
-        _preloadedUsers.delete(user.id);
+        if (!cancelled) setPreloadReady(true);
       });
     return () => {
       cancelled = true;
@@ -176,7 +207,11 @@ function ShellFrame() {
           <div className="app-user">
             <span
               className={`zhihu-live-dot ${zhihuStatus?.mode === "live" ? "is-live" : ""}`}
-              title={zhihuStatus?.hint || ""}
+              title={
+                zhihuStatus?.quota
+                  ? `${zhihuStatus.hint || ""}｜直答剩余 ${zhihuStatus.quota.zhida_openai?.remaining ?? "-"}/${zhihuStatus.quota.zhida_openai?.total ?? "-"} · 搜索剩余 ${zhihuStatus.quota.zhihu_search?.remaining ?? "-"}/${zhihuStatus.quota.zhihu_search?.total ?? "-"}`
+                  : zhihuStatus?.hint || ""
+              }
             >
               <ShieldCheck size={14} />
               <span>{zhihuStatus?.mode === "live" ? "知乎 API 实时" : "离线演示"}</span>
@@ -226,9 +261,16 @@ function ShellFrame() {
 
         {shellToast && <div className="zhihu-shell-toast">{shellToast}</div>}
 
-        <div className="workspace-stack" key={user?.id || "anonymous"}>
+        <main className="workspace-stack" key={user?.id || "anonymous"}>
           <div className={`workspace-keep ${isRedact ? "is-active" : "is-idle"}`} aria-hidden={!isRedact}>
-            <RedactWorkbench key={workbenchKey} />
+            {preloadReady ? (
+              <RedactWorkbench key={workbenchKey} />
+            ) : (
+              <div className="auth-loading">
+                <BrandMark size={34} />
+                <p>正在载入 5 份已脱敏多格式示例（PDF / Word / Excel / PPT / TXT）…</p>
+              </div>
+            )}
           </div>
           <div className={`workspace-keep ${isZhihu ? "is-active" : "is-idle"}`} aria-hidden={!isZhihu}>
             <ZhihuAirlockPage
@@ -249,7 +291,7 @@ function ShellFrame() {
           <div className={`workspace-keep ${isPersonalSettings ? "is-active" : "is-idle"}`} aria-hidden={!isPersonalSettings}>
             <SettingsPage />
           </div>
-        </div>
+        </main>
       </div>
     </WorkbenchActivityProvider>
   );

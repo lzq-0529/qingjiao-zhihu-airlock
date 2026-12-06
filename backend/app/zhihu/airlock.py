@@ -27,9 +27,10 @@ _ZHIDA_SYSTEM_PROMPT = (
     "用户发来的合同/询盘/文档已经过青椒本地引擎完成可逆脱敏，所有敏感实体均以 {{类型_编号}} 占位。\n"
     "严格要求：\n"
     "1. 回答中引用主体、金额、账户、证件、地址、单证时，必须**原封不动保留原占位符字符串**，绝不篡改编号或自造新占位符。\n"
-    "2. 重点输出：① 高危条款红灯预警（信用证软条款、OA/D/P 账期拒付、BEC 邮箱诈骗、OEM 模具 IP 失衡、PIPL/GDPR 数据出境罚款）；"
+    "2. **严格核对合同表格与正文中的「卖方 / 甲方」与「买方 / 乙方」归属**：分清哪一方是卖方、哪一方是买方、各自对应的对接人、税号/信用代码、身份证号和收付款账号，绝不张冠李戴或颠倒买卖双方。\n"
+    "3. 重点输出：① 高危条款红灯预警（信用证软条款、远期 L/C 或 OA 账期拒付、BEC 邮箱诈骗、OEM 模具 IP 失衡、PIPL/GDPR 数据出境罚款）；"
     "② 可直接发给对方的谈判修改建议；③ 下一步风控核查清单。\n"
-    "3. 专业、精炼、分点作答。"
+    "4. 专业、精炼、分点作答。"
 )
 
 _RISK_CATALOG: list[dict[str, Any]] = [
@@ -147,6 +148,29 @@ def _extract_placeholder_label(placeholder: str) -> str:
     return inner.split("_", 1)[0] if "_" in inner else inner
 
 
+def _normalize_airlock_table_text(text: str) -> str:
+    """Turn glued PyMuPDF4LLM 4-column party tables (`|卖方|X|买方|Y|`) into unambiguous key-value lines.
+
+    Preserves every placeholder byte-for-byte while eliminating Seller/Buyer column confusion for LLMs.
+    """
+    if "|" not in text:
+        return text
+    fixed = re.sub(r"([^\n|])(\|(?:卖方|甲方)\|)", r"\1\n\n\2", text)
+    out_lines: list[str] = []
+    for raw_line in fixed.splitlines():
+        line = raw_line.strip()
+        if re.fullmatch(r"\|(?:[-:\s]+\|)+", line):
+            continue
+        if line.startswith("|") and line.endswith("|") and line.count("|") >= 5:
+            cells = [re.sub(r"<br\s*/?>", "；", c).strip() for c in line.strip("|").split("|")]
+            if len(cells) == 4 and all(cells):
+                out_lines.append(f"- 【{cells[0]}】{cells[1]}")
+                out_lines.append(f"- 【{cells[2]}】{cells[3]}")
+                continue
+        out_lines.append(re.sub(r"<br\s*/?>", " ", raw_line))
+    return "\n".join(out_lines)
+
+
 def extract_document_airlock_data(doc: Document) -> tuple[str, RedactionMap, dict[str, str]]:
     """Extract redacted text, production RedactionMap, and active token->original dict from a Document."""
     redacted_text = (doc.redacted_text or "").strip()
@@ -185,6 +209,8 @@ def extract_document_airlock_data(doc: Document) -> tuple[str, RedactionMap, dic
             if rebuilt:
                 airlock_text = rebuilt
 
+    airlock_text = _normalize_airlock_table_text(airlock_text)
+
     mapping: dict[str, str] = {}
     for item in redaction_map.items:
         tok = (item.redacted_text or "").strip()
@@ -192,6 +218,68 @@ def extract_document_airlock_data(doc: Document) -> tuple[str, RedactionMap, dic
         if tok and orig and tok != orig and tok in airlock_text:
             mapping[tok] = orig
     return airlock_text, redaction_map, mapping
+
+
+_GENERIC_STEM_WORDS = {
+    "gmbh", "llc", "inc", "ltd", "corp", "co", "robotics", "technology", "technologies",
+    "precision", "home", "goods", "group", "company", "limited", "international", "trading",
+    "shenzhen", "guangzhou", "shanghai", "beijing", "china", "germany", "munich",
+    "深圳", "广州", "上海", "北京", "中国", "科技", "有限公司", "有限责任公司", "精密制造",
+    "智能装备", "支行", "分行", "银行", "地方法院", "人民法院", "南山", "招商银行",
+}
+_CN_ORG_SUFFIX_RE = re.compile(
+    r"(?:科技|精密制造|智能装备|电子|贸易|实业|信息|网络|软件|机械)?(?:有限责任|股份有限|有限)?公司$"
+)
+_CN_CITY_PREFIX_RE = re.compile(r"^(?:深圳市?|广州市?|上海市?|北京市?|杭州市?|苏州市?)")
+
+
+def extract_sensitive_stems(mapping: dict[str, str]) -> list[tuple[str, str]]:
+    """Derive distinctive brand/person stems (e.g. 'Nordlicht', '深湾智造', 'Pacific Crest') for query leak blocking."""
+    stems: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for placeholder, original in mapping.items():
+        label = _extract_placeholder_label(placeholder)
+        if not any(k in label for k in ("机构", "公司", "组织", "人名", "姓名")):
+            continue
+        val = original.strip()
+        if len(val) < 2:
+            continue
+        if all(ord(ch) < 128 for ch in val):
+            tokens = re.findall(r"[A-Za-z]{3,}", val)
+            for tok in tokens:
+                low = tok.lower()
+                if low not in _GENERIC_STEM_WORDS and len(tok) >= 4 and low not in seen:
+                    seen.add(low)
+                    stems.append((placeholder, tok))
+        else:
+            core = _CN_ORG_SUFFIX_RE.sub("", val)
+            core = _CN_CITY_PREFIX_RE.sub("", core).strip()
+            if len(core) >= 2 and core not in _GENERIC_STEM_WORDS and core not in seen:
+                seen.add(core)
+                stems.append((placeholder, core))
+    return stems
+
+
+def verify_query_zero_leak(query: str, mapping: dict[str, str]) -> dict[str, Any]:
+    """Check a user-entered search query against BOTH full mapped entities AND distinctive org/person stems."""
+    base = verify_zero_leak(query, mapping)
+    leaked = list(base["leaked_items"])
+    lower_q = query.lower()
+    for placeholder, stem in extract_sensitive_stems(mapping):
+        if placeholder in leaked:
+            continue
+        if all(ord(ch) < 128 for ch in stem):
+            if re.search(rf"(?<![A-Za-z]){re.escape(stem.lower())}(?![A-Za-z])", lower_q):
+                leaked.append(f"{placeholder}（商号词干：{stem}）")
+        else:
+            if stem in query:
+                leaked.append(f"{placeholder}（商号词干：{stem}）")
+    return {
+        **base,
+        "passed": len(leaked) == 0,
+        "leaked_count": len(leaked),
+        "leaked_items": leaked,
+    }
 
 
 def verify_zero_leak(outbound_text: str, mapping: dict[str, str]) -> dict[str, Any]:
@@ -277,7 +365,7 @@ def _build_replay_zhida_reply(
             f"### 知乎直答 · 跨境合规与涉密审单体检报告（{doc_no}）\n\n"
             f"> 审阅焦点：{focus}\n\n"
             f"#### 1. 高危红灯条款预警（签署前必须修订）\n"
-            f"- **【L/C 软条款与 OA 账期红灯】**：协议约定 20% T/T + 80% OA 90 天远期信用证，且必须凭 {buyer_person} 个人亲笔签发的《最终检验放行函》议付。这属于典型 **信用证软条款**——一旦 {buyer} 拖延签字，开证行即可合法拒付，导致 {seller} 面临 {amt_line} 资金全部悬空。\n"
+            f"- **【L/C 软条款与远期账期红灯】**：协议约定 20% T/T + 80% 90 天远期信用证（Usance L/C），且必须凭 {buyer_person} 个人亲笔签发的《最终检验放行函》议付。这属于典型 **信用证软条款**——一旦 {buyer} 拖延签字，开证行即可合法拒付，导致 {seller} 面临 {amt_line} 资金全部悬空。\n"
             f"- **【垫付模具与 IP 独占失衡】**：{seller} 垫付模具费并报出出厂底价（{amt_line}），但第 3 条竟要求全部模具与底层固件源码归 {buyer} 独占所有。若对方首单后转厂，卖方将丧失核心技术复用意权。\n"
             f"- **【欧盟 GDPR 数据出境红灯】**：第 4 条要求将欧盟消费者手机号与定位日志直接回传至 {srv_ip}，并由卖方承担无限连带 GDPR 罚款，同时触碰欧盟 GDPR 第 44 条与我国数据出境合规红线。\n"
             f"- **【结算账户与主体核验】**：收付款涉及 {acct_line}，正式放款前须核验账户抬头与合同签署主体完全一致。\n\n"
@@ -301,14 +389,14 @@ def _build_replay_zhida_reply(
         return (
             f"### 知乎直答 · 海外买家付款变更与防诈骗审单报告\n\n"
             f"> 审阅焦点：{focus}\n\n"
-            f"#### 1. 两大极高危风控信号\n"
-            f"- **【商业邮件诈骗（BEC）红色警报】**：邮件催促 24 小时内将模具定金退往第三国新账户 {acct_line}，高度符合外贸邮箱劫持诈骗特征！请 {seller_person} **严禁通过回复本邮件确认**，务必拨打历史备案电话 {buyer_phone} 或视频与 {buyer_person} 本人双重核实！\n"
+            f"#### 1. 三大高危风控信号\n"
+            f"- **【商业邮件诈骗（BEC）红色警报】**：对方催促 24 小时内将模具定金退往第三国新账户 {acct_line}，高度符合外贸邮箱劫持诈骗特征！请 {seller_person} **严禁通过回复本邮件确认**，务必拨打历史备案电话 {buyer_phone} 或视频与 {buyer_person} 本人双重核实！\n"
             f"- **【发货前强改 100% D/P 拒付陷阱】**：针对 {ref_line}（涉及金额 {amt_line}），{buyer} 以扣留 Q1 订单施压，将发货前 70% T/T 强改为货到目的港 100% D/P 托收——货到港后一旦对方拒付或压价，{seller} 将承担高额滞港与退运损失。\n"
             f"- **【Prop 65 追溯扣款抗辩】**：若原 {ref_line} 签样确认稿未包含新版加州标签条款，买方无权单边大额追溯扣款。\n\n"
-            f"#### 2. 建议英文回复要点（本地还原后可直接发送）\n"
-            f"1. 坚决守住原合同 T/T 条款，未收齐约定货款前**严格控制正本提单权属**。\n"
-            f"2. 要求 {buyer} 提供原签样包装确认记录及第三方贴标整改报价单，拒绝任意扣款。\n"
-            f"3. 针对变更收款账户至 {acct_line} 的请求，须由 {buyer_person} 通过备案电话回拨并提交盖章确认函后方可受理。"
+            f"#### 2. 可直接发送的英文抗辩回复模板（本地还原后即发）\n"
+            f"> Dear {buyer_person},\n"
+            f"> Regarding {ref_line} ({amt_line}), we must uphold our executed 70% T/T pre-shipment balance term and cannot switch to 100% D/P at sight. Original Bills of Lading remain under {seller}'s control until full settlement.\n"
+            f"> For any bank account change to {acct_line}, our finance compliance policy requires out-of-band callback verification via {buyer_phone} plus a signed corporate authorization letter on {buyer} letterhead. Any Prop 65 relabeling claim requires the signed pre-shipment artwork record and third-party inspection report.\n"
         )
 
     sample_tokens = list(mapping.keys())[:6]
@@ -353,7 +441,19 @@ def run_zhida_airlock_audit(
     model_used = model
     notice = ""
 
-    if zhihu_client.is_live:
+    if simulate_tamper:
+        # Instant Fail-Closed tamper simulation (<15ms, zero LLM quota burned!):
+        # Reuse cached live Zhida reply if available, else local replay, then inject corrupted tokens.
+        cached_reply = zhihu_client.get_cached_zhida(
+            system_prompt=_ZHIDA_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            model=model,
+        )
+        redacted_reply = cached_reply or _build_replay_zhida_reply(redacted_text, mapping, focus)
+        api_mode = "live" if cached_reply else "offline_replay"
+        model_used = f"{model} (tamper-demo)"
+        notice = "已毫秒级本地注入被篡改占位符 {{机构_9999}} 与 {{银行账号_8888}}，不消耗外部知乎直答配额，实时演练 Fail-Closed 防错熔断。"
+    elif zhihu_client.is_live:
         try:
             redacted_reply = zhihu_client.call_zhida(
                 system_prompt=_ZHIDA_SYSTEM_PROMPT,
@@ -419,7 +519,8 @@ def run_zhida_airlock_audit(
         "api_mode": api_mode,
         "model_used": model_used,
         "outbound_audit": outbound_audit,
-        "outbound_text_preview": redacted_text[:520] + ("…" if len(redacted_text) > 520 else ""),
+        "outbound_text": redacted_text,
+        "outbound_text_preview": redacted_text,
         "redacted_reply": redacted_reply,
         "restore_result": restore_result,
         "tamper_simulated": simulate_tamper,
@@ -465,10 +566,10 @@ def match_zhihu_pitfalls(
 
     if custom_query and custom_query.strip():
         clean_q = PLACEHOLDER_PATTERN.sub("", custom_query.strip()).strip()
-        audit = verify_zero_leak(clean_q, mapping)
+        audit = verify_query_zero_leak(clean_q, mapping)
         if not audit["passed"]:
             raise ValueError(
-                "自定义检索词包含原文档中的真实敏感实体，已被隐私气闸拦截："
+                "自定义检索词包含原文档中的真实敏感实体或客户商号，已被隐私气闸拦截："
                 + "、".join(audit["leaked_items"])
             )
         plan = [

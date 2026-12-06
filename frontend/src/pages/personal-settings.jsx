@@ -847,7 +847,7 @@ export function SettingsPage() {
   }
 
   return (
-    <main className="personal-settings">
+    <div className="personal-settings" role="region" aria-label="设置">
       <section className="personal-settings-hero">
         <div>
           <div className="personal-settings-kicker">仅对当前账号生效</div>
@@ -858,8 +858,8 @@ export function SettingsPage() {
           <div className="personal-account">
             <UserRound size={22} />
             <div>
-              <strong>{isGuest ? "访客试用" : user?.display_name || user?.username}</strong>
-              <span>{isGuest ? "注册后永久保存设置" : `@${user?.username}`}</span>
+              <strong>{isGuest ? "知乎黑客松开放体验" : user?.display_name || user?.username}</strong>
+              <span>{isGuest ? "当前已开启全功能免登录演示" : `@${user?.username}`}</span>
             </div>
           </div>
         </div>
@@ -940,7 +940,7 @@ export function SettingsPage() {
           onCreateCustomType={createCustomTypeInline}
         />
       </div>
-    </main>
+    </div>
   );
 }
 

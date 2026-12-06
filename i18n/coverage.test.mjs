@@ -13,13 +13,13 @@ import translateUi, { PLACEHOLDER, templateKey } from "./babel-translate.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Unified web frontend (apps/china/web/frontend compiled with VITE_EDITION=global).
-const FRONTENDS = ["../../china/web/frontend"]
+const FRONTENDS = ["../frontend"]
   .map((path) => join(HERE, path))
   .filter((root) => existsSync(join(root, "src")));
 const parserHost =
-  [...FRONTENDS, join(HERE, "../../china/web/frontend")].find((root) => existsSync(join(root, "node_modules/@babel/parser")))
+  [...FRONTENDS, join(HERE, "../frontend")].find((root) => existsSync(join(root, "node_modules/@babel/parser")))
   || process.env.SZZZ_NODE_MODULES_HOST
-  || join(HERE, "../../china/web/frontend");
+  || join(HERE, "../frontend");
 const require = createRequire(join(parserHost, "package.json"));
 const { parse } = require("@babel/parser");
 const traverse = require("@babel/traverse").default;
@@ -28,8 +28,18 @@ const { transformSync } = require("@babel/core");
 const TABLE = JSON.parse(readFileSync(join(HERE, "ui-en.json"), "utf8"));
 const KEEP = new Set(JSON.parse(readFileSync(join(HERE, "ui-keep.json"), "utf8")));
 const CJK = /[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]/;
-// Edition-specific modules swapped by vite.config.js (VITE_EDITION=global) with English packs in apps/global/i18n/.
-const OWN_FILES = new Set(["app/site.js", "features/workbench/sample-document.js"]);
+// Edition-specific Chinese-native Zhihu Hackathon S3 modules (not part of the English global pack).
+const OWN_FILES = new Set([
+  "app/site.js",
+  "app/app-shell.jsx",
+  "app/main.jsx",
+  "features/workbench/sample-document.js",
+  "pages/login.jsx",
+  "pages/mcp-precheck.jsx",
+  "pages/personal-settings.jsx",
+  "pages/redact-workbench.jsx",
+  "pages/zhihu-airlock.jsx",
+]);
 
 function sources(root) {
   const files = [];

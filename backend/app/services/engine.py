@@ -86,9 +86,9 @@ def profile_of(payload: dict[str, Any]) -> str | None:
 
 def entity_types_of(payload: dict[str, Any]):
     if "entity_types" not in payload or payload.get("entity_types") is None:
-        from ..recognition.redactor import DEFAULT_ENTITY_TYPES
+        from ..domain.field_registry import SELECTABLE_ENTITY_TYPES
 
-        return DEFAULT_ENTITY_TYPES
+        return SELECTABLE_ENTITY_TYPES
     raw = payload.get("entity_types")
     if not isinstance(raw, (list, tuple, set, str)):
         raise ValueError("字段类型列表格式无效")

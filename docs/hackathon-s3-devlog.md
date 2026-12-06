@@ -1,24 +1,34 @@
-# 知乎黑客松 S3（湾区共创季）架构与赛期开发日志
+# 知乎黑客松 S3（湾区共创季）开发与演进日志
 
-- **项目名称**：青椒智能脱敏：外贸涉密审单与合规出海AI
-- **参赛赛道**：`AI × 出海`（社区 × 跨文化创新）
-- **参赛队伍**：有头脑和很高兴
+- **项目名称**：青椒智能脱敏：外贸涉密审单与合规出海 AI
+- **参赛队伍**：有头脑和很高兴（Team ID: `90259`）
+- **参赛赛道**：`AI × 出海`
+- **在线体验**：https://hackathon.qingjiaolab.com
+- **公开 MCP 端点**：https://hackathon.qingjiaolab.com/mcp
+- **开源仓库**：https://github.com/lzq-0529/qingjiao-zhihu-airlock
 
-## 1. 端到端系统架构
+---
 
-![系统架构与本地隐私气闸安全边界](images/hackathon-s3-architecture.png)
+## 核心工程演进节点
 
-本平台将 **全格式本地可逆脱敏引擎（TXT / MD / Word / Excel / PowerPoint / PDF 原位涂黑与印章识别 / 本地 OCR + 30+ 敏感字段 + 中英双语区域包）** 与 **知乎数据开放平台（`developer.zhihu.com`）隐私气闸** 无缝整合，核心满足四大代码级安全不变量：
+### 1. 五格式 × 三模式本地脱敏引擎与 PDF 视觉印签遮盖
+- 打通 `PDF / Word / Excel / PPT / TXT` 五大主流外贸办公格式，实现「原件预览 / 脱敏预览」双视图同步彩色高亮。
+- 构建 100% 虚构的中德双语 OEM 合同 PDF，集成 OpenCV 视觉检测管线，自动识别并原位涂黑 **红色圆形公章、2 处蓝黑手写签名、查验二维码** 及 37 处文本敏感信息；修复 macOS 字体康熙部首导致的 PDF 版面检索偏差与签名边缘外露问题。
+- 为 Excel 台账接入商业级按表头整列规则（`column_rules`），8 个敏感列 + 合规备注内网 IP 共 42 处零漏遮；为 TXT 打造跨境售后与 BEC 诈骗工单日志（星号打码展示）。
+- 将跨境 ISO 识别规则（IBAN Mod-97、SWIFT/BIC、EU VAT、外币单价、PO/BL/TK 单号、银行支行、法院、双语人名）统一接入标准 `detect_entities()`，确保用户自传文件与内置 5 份示例拥有 100% 同等识别能力。
 
-1. **Outbound Zero-Leak Guard（出境硬阻断）**：`backend/app/zhihu/airlock.py::verify_zero_leak()` 在任何文稿发送至知乎直答、知乎搜索或生成防开盒帖前，逐条核验活跃映射原文，确保 0 处敏感原文离开本地边界。
-2. **Human Judgment Monotonicity（人判定永不丢失）**：四栏人机复核工作台支持按类型确认/排除/白名单/划词补录/类型锁定，重识别绝不覆盖人工决定。
-3. **Fail-Closed Strict Restoration（严格熔断还原）**：基于 `backend/app/domain/restorer.py::restoration_status()` 与 `restore_text()`，遇 AI 篡改或编造的任何未知占位符立即熔断报警，拒绝输出半还原脏稿。
-4. **Zero-PII Search Isolation（检索词零隐私隔离）**：发往 `zhihu_search` 的风险检索词严格与文档客户主体隔离，自定义检索误输客户名时返回 `HTTP 422` 实时阻断。
+### 2. 知乎数据开放平台深度集成（`developer.zhihu.com`）
+- **知乎直答 SSE 流式审单**：对接 `POST /v1/chat/completions`（`zhida-thinking-1p5`），以流式 SSE 规避网关超时；对 PDF 表格进行结构化买卖方行归一化，彻底消除模型张冠李戴；增加 72 小时本地磁盘缓存以保护评审期配额。
+- **涂黑/星号文档无缝兼容**：即使文档以涂黑或星号方式展示导出，进入知乎直答气闸时仍基于本地映射表自动构建可逆占位符文稿，实现全格式 0 泄漏审单与 Fail-Closed 无损还原。
+- **后台审单保活 & 秒级防错演练**：前端采用常驻挂载与按文档隔离状态，审单过程切页不中断并在顶栏展示进度脉冲；「测试防错拦截」本地毫秒级演练 Fail-Closed 熔断，不消耗线上配额且可一键返回正常还原报告。
+- **知乎搜索零隐私商号词干拦截**：对接 `GET /api/v1/content/zhihu_search`（`SortBy=VoteUpCount:desc`），新增 `verify_query_zero_leak()` 商号词干提取，搜索客户简称（如 `Nordlicht`、`深湾智造`、`Klaus`）实时触发 `HTTP 422` 阻断。
+- **知乎 OAuth 2.0**：完整实现 `/api/zhihu/oauth/login` 与 `/api/zhihu/oauth/callback`，补齐 `HttpOnly` state CSRF 防护与优雅错误回跳。
 
-## 2. S3 赛期创新迭代记录（2026-12-05 ~ 12-07）
+### 3. 公开 Streamable HTTP MCP 发文隐私安检门（`POST /mcp`）
+- 落地标准 JSON-RPC 2.0 Streamable HTTP MCP Server（`check_sensitive_info` / `redact_for_publish` / `redact_pdf_or_document` / `restore_ai_reply`），配备 10 MB 包体限制与 60 req/min 限流。
+- 配套在线「MCP 发文体检」页，提供上下双栏彩色高亮对照与真实 JSON-RPC 在线实测面板。
 
-- 剥离商业官网、桌面安装包与后台运营模块，构建纯净、专注 Web 脱敏与知乎生态协同的独立参赛平台，同时保留完整中英双语（`cn` + `global` `i18n/`）与全格式处理能力；
-- 新增 `backend/app/zhihu/` 与 `backend/app/api/routers/zhihu.py`：接入 `developer.zhihu.com` 知乎直答 Agent（`zhida-thinking-1p5`）、知乎搜索（`zhihu_search`）与标准知乎 OAuth 2.0 授权回调；
-- 新增 ISO 13616 IBAN（Mod-97 校验）、ISO 9362 SWIFT/BIC、E.164 国际电话、外贸外币报价、欧盟 VAT / PO / 提单号跨境合规补充识别，并预置 3 份 100% 虚构大湾区出海/法务样稿；
-- 按 `skin.css` 静谧极简视觉体系无缝融入前端三栏知乎闭环页面（`知乎直答审单` / `知乎避坑实录` / `防开盒发知乎` + 顶栏「一键跨境样稿」与「评委 3 分钟导览」）；
-- 完成中英双版本前端构建（`dist` & `dist-global`）与全量后端集成测试验证。
+### 4. 首屏零摩擦体验与全端验收
+- 去掉顶栏冗余菜单，通过服务端预计算缓存端点 `POST /api/zhihu/samples/preload-all` 在首次进入工作台前毫秒级预载 5 份已脱敏 `示例-` 文件，消除冷启动竞态与重复文件。
+- 补齐 `< 960px` 移动端响应式布局与 OpenGraph 社交预览卡片，确保从知乎 App 圈子点开同样流畅可用。
+- 全链路自动化测试 `tests.api.test_zhihu_airlock` 9/9 通过（覆盖五格式零漏检、英文单词词边界保护、MCP 发文体检、商号词干 422 拦截、标准上传跨境规则与幂等预载）。

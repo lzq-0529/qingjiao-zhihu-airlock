@@ -8016,7 +8016,7 @@ export function RedactWorkbench() {
   );
 
   return (
-    <main className="shell">
+    <div className="shell" role="region" aria-label="文件脱敏工作台">
       <header className="topbar">
         <div className="meta-row">
           <div className="document-meta">
@@ -9468,6 +9468,6 @@ export function RedactWorkbench() {
           />
         );
       })()}
-    </main>
+    </div>
   );
 }

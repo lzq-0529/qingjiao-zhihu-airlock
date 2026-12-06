@@ -26,7 +26,7 @@ import { getJson, postJson } from "../app/api";
 const AUDIT_PRESETS = [
   {
     label: "查付款与信用证陷阱",
-    focus: "审阅这份合同里的付款方式、OA 账期与信用证软条款风险，给出可以直接发给买方的修改措辞。",
+    focus: "审阅这份合同里的付款方式、90 天远期信用证（Usance L/C）软条款与模具知识产权归属风险，给出可以直接发给买方的修改措辞。",
   },
   {
     label: "查数据出境 / GDPR 合规风险",
@@ -38,9 +38,26 @@ const AUDIT_PRESETS = [
   },
   {
     label: "识别诈骗信号并起草回复",
-    focus: "排查邮件中的变更收款账户诈骗（BEC）信号、D/P 托收拒付风险与不合理扣款，并起草专业应对回复要点。",
+    focus: "排查工单/邮件中的变更收款账户诈骗（BEC）信号、D/P 托收拒付风险与不合理扣款，并起草专业英文应对回复模板。",
   },
 ];
+
+function defaultFocusForDocName(name) {
+  const s = String(name || "");
+  if (s.includes("TXT") || s.includes("售后") || s.includes("BEC") || s.includes("风控日志")) {
+    return AUDIT_PRESETS[3].focus;
+  }
+  if (s.includes("Excel") || s.includes("底价表") || s.includes("账期")) {
+    return "分析这份跨境客户底价与收款账期台账中的高危回款风险（OA 账期、BEC 变更收款账号、Prop 65 索赔），按优先级给出风控核查清单。";
+  }
+  if (s.includes("PPT") || s.includes("复盘")) {
+    return "复核这份 Q4 出海大客户复盘 PPT 里的欧洲客户信用证条款和 GDPR 整改方案，指出对外汇报前的合规漏洞。";
+  }
+  if (s.includes("Word") || s.includes("保密协议")) {
+    return "审查这份 Word 代理保密协议中的 OA 90 天赊账条款、欧盟客户数据回传合规风险与违约赔偿边界，给出修改建议。";
+  }
+  return AUDIT_PRESETS[0].focus;
+}
 
 function escapeRegExp(str) {
   return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -130,9 +147,12 @@ export function ZhihuAirlockPage({
 
   // Section 1: Zhihu Zhida Safe Audit (persisted per doc so switching tabs/docs never stops or wipes progress!)
   const [focus, setFocus] = useState(preferredFocus || AUDIT_PRESETS[0].focus);
+  const [focusTouched, setFocusTouched] = useState(false);
   const [auditingDocIds, setAuditingDocIds] = useState({});
   const [auditElapsedByDoc, setAuditElapsedByDoc] = useState({});
   const [auditResultsByDoc, setAuditResultsByDoc] = useState({});
+  const [tamperResultsByDoc, setTamperResultsByDoc] = useState({});
+  const [tamperTesting, setTamperTesting] = useState(false);
   const [reportTab, setReportTab] = useState("restored"); // "restored" | "redacted"
   const [showOutbound, setShowOutbound] = useState(false);
 
@@ -194,8 +214,17 @@ export function ZhihuAirlockPage({
 
   const auditing = Boolean(activeDoc?.id && auditingDocIds[activeDoc.id]);
   const auditElapsed = Number((activeDoc?.id && auditElapsedByDoc[activeDoc.id]) || 0);
-  const auditResult = (activeDoc?.id && auditResultsByDoc[activeDoc.id]) || null;
+  const normalAuditResult = (activeDoc?.id && auditResultsByDoc[activeDoc.id]) || null;
+  const tamperAuditResult = (activeDoc?.id && tamperResultsByDoc[activeDoc.id]) || null;
+  const auditResult = tamperAuditResult || normalAuditResult;
   const pitfallResult = (activeDoc?.id && pitfallResultsByDoc[activeDoc.id]) || null;
+
+  // Auto-adapt default audit focus when switching between PDF/Word/Excel/PPT/TXT unless user typed a custom prompt
+  useEffect(() => {
+    if (activeDoc?.name && !focusTouched) {
+      setFocus(defaultFocusForDocName(activeDoc.name));
+    }
+  }, [activeDoc?.id, activeDoc?.name, focusTouched]);
 
   // Live 1-second timer for any running background audit(s), notifies AppShell nav badge
   const runningIds = useMemo(
@@ -252,6 +281,7 @@ export function ZhihuAirlockPage({
 
   const selectDoc = (docId) => {
     setActiveDocId(docId);
+    setFocusTouched(false);
     onSelectDocId?.(docId);
   };
 
@@ -268,13 +298,35 @@ export function ZhihuAirlockPage({
   const runAudit = async (simulateTamper = false) => {
     if (!activeDoc?.id) return;
     const targetId = activeDoc.id;
+    setError("");
+    if (simulateTamper) {
+      setTamperTesting(true);
+      try {
+        const res = await postJson(`/api/zhihu/documents/${encodeURIComponent(targetId)}/audit`, {
+          focus: focus.trim() || AUDIT_PRESETS[0].focus,
+          simulate_tamper: true,
+        });
+        setTamperResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
+      } catch (err) {
+        setError(err?.message || "防错拦截演练失败");
+      } finally {
+        setTamperTesting(false);
+      }
+      return;
+    }
+
+    setTamperResultsByDoc((prev) => {
+      if (!prev[targetId]) return prev;
+      const copy = { ...prev };
+      delete copy[targetId];
+      return copy;
+    });
     setAuditingDocIds((prev) => ({ ...prev, [targetId]: true }));
     setAuditElapsedByDoc((prev) => ({ ...prev, [targetId]: 0 }));
-    setError("");
     try {
       const res = await postJson(`/api/zhihu/documents/${encodeURIComponent(targetId)}/audit`, {
         focus: focus.trim() || AUDIT_PRESETS[0].focus,
-        simulate_tamper: simulateTamper,
+        simulate_tamper: false,
       });
       setAuditResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
       setReportTab(res?.restore_result?.ok ? "restored" : "redacted");
@@ -338,7 +390,7 @@ export function ZhihuAirlockPage({
         <div className="zhihu-rail-head">
           <div>
             <strong>已脱敏文件</strong>
-            <span>支持 Word / PDF / Excel / 文本</span>
+            <span>支持 PDF / Word / Excel / PPT / TXT</span>
           </div>
           <button
             type="button"
@@ -390,7 +442,7 @@ export function ZhihuAirlockPage({
       </aside>
 
       {/* Main unified canvas */}
-      <main className="zhihu-main">
+      <div className="zhihu-main" role="region" aria-label="知乎直答安全审单工作区">
         {error && (
           <div className="zhihu-alert-error" role="alert">
             <AlertTriangle size={16} />
@@ -484,7 +536,10 @@ export function ZhihuAirlockPage({
                     key={p.label}
                     type="button"
                     className={`zhihu-chip-btn ${focus === p.focus ? "is-selected" : ""}`}
-                    onClick={() => setFocus(p.focus)}
+                    onClick={() => {
+                      setFocus(p.focus);
+                      setFocusTouched(true);
+                    }}
                   >
                     {p.label}
                   </button>
@@ -495,18 +550,21 @@ export function ZhihuAirlockPage({
                 className="zhihu-textarea"
                 rows={2}
                 value={focus}
-                onChange={(e) => setFocus(e.target.value)}
+                onChange={(e) => {
+                  setFocus(e.target.value);
+                  setFocusTouched(true);
+                }}
                 placeholder="输入你想让知乎直答重点审查的问题，例如：查付款条款、违约责任、数据合规风险…"
               />
 
               <div className="zhihu-action-row">
                 <button
                   type="button"
-                  className="primary-action"
+                  className={`primary-action ${auditing ? "is-auditing" : ""}`}
                   disabled={auditing}
                   onClick={() => runAudit(false)}
                 >
-                  <Send size={14} />
+                  {auditing ? <RefreshCw size={14} className="spin" /> : <Send size={14} />}
                   <span>
                     {auditing
                       ? `知乎直答深度审单中（已耗时 ${auditElapsed}s · 切页不中断）…`
@@ -516,12 +574,12 @@ export function ZhihuAirlockPage({
                 <button
                   type="button"
                   className="zhihu-btn-secondary"
-                  disabled={auditing}
-                  title="演示如果云端 AI 擅自篡改或编造脱敏编号，青椒本地引擎会自动拦截，防止生成错乱合同"
+                  disabled={tamperTesting}
+                  title="毫秒级本地演练：若云端 AI 擅自篡改或编造脱敏编号，青椒本地引擎立即熔断拦截，不消耗外部 API 配额"
                   onClick={() => runAudit(true)}
                 >
                   <ShieldAlert size={14} />
-                  <span>测试防错拦截（模拟 AI 改坏编号）</span>
+                  <span>{tamperTesting ? "正在演练拦截…" : "测试防错拦截（秒级演练）"}</span>
                 </button>
               </div>
             </section>
@@ -557,8 +615,12 @@ export function ZhihuAirlockPage({
                     </button>
                   </div>
 
+                  {auditResult.notice && (auditResult.api_mode !== "live" || auditResult.tamper_simulated) && (
+                    <div className="zhihu-notice-bar">{auditResult.notice}</div>
+                  )}
+
                   {showOutbound && (
-                    <pre className="zhihu-outbound-pre">{auditResult.outbound_text_preview}</pre>
+                    <pre className="zhihu-outbound-pre">{auditResult.outbound_text || auditResult.outbound_text_preview}</pre>
                   )}
                 </section>
 
@@ -566,9 +628,26 @@ export function ZhihuAirlockPage({
                 {!auditResult.restore_result?.ok ? (
                   <section className="zhihu-card zhihu-pane-card is-blocked">
                     <div className="zhihu-fail-closed">
-                      <div className="zhihu-fail-title">
-                        <ShieldAlert size={18} />
-                        <span>已触发防错拦截：AI 擅自改坏或编造了脱敏编号</span>
+                      <div className="zhihu-fail-header-row">
+                        <div className="zhihu-fail-title">
+                          <ShieldAlert size={18} />
+                          <span>已触发防错拦截：AI 擅自改坏或编造了脱敏编号</span>
+                        </div>
+                        {activeDoc?.id && tamperResultsByDoc[activeDoc.id] && (
+                          <button
+                            type="button"
+                            className="zhihu-btn-secondary sm"
+                            onClick={() =>
+                              setTamperResultsByDoc((prev) => {
+                                const copy = { ...prev };
+                                delete copy[activeDoc.id];
+                                return copy;
+                              })
+                            }
+                          >
+                            <span>{normalAuditResult ? "退出防错演示 · 返回正常还原报告" : "关闭防错演示"}</span>
+                          </button>
+                        )}
                       </div>
                       <p>{auditResult.restore_result?.error}</p>
                       <div className="zhihu-fail-tokens">
@@ -708,7 +787,7 @@ export function ZhihuAirlockPage({
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          <span>去知乎看原回答</span>
+                          <span>{pitfallResult?.api_mode === "live" ? "去知乎看原回答" : "在知乎搜索同类实录"}</span>
                           <ExternalLink size={12} />
                         </a>
                       </div>
@@ -719,7 +798,7 @@ export function ZhihuAirlockPage({
             </section>
           </div>
         )}
-      </main>
+      </div>
 
       {/* On-demand Modal: Anonymous Zhihu Post Generator */}
       {postModalOpen && (

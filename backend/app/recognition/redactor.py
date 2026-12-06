@@ -801,7 +801,22 @@ def detect_entities(text: str, entity_types: object | None = None) -> list[Entit
             )
         )
 
-    return finalize_entities(candidates, text=text, entity_types=entity_types, pure_model=False)
+    base = finalize_entities(candidates, text=text, entity_types=entity_types, pure_model=False)
+    try:
+        from ..zhihu.mcp_server import merge_crossborder_entities
+
+        merged = merge_crossborder_entities(text, base)
+        if len(merged) != len(base) or any(a is not b for a, b in zip(merged, base)):
+            return finalize_entities(
+                merged,
+                text=text,
+                merge_contract_fields=False,
+                entity_types=entity_types,
+                pure_model=False,
+            )
+    except Exception:
+        pass
+    return base
 
 
 def detect_empty_field_hints(text: str) -> list[EntityItem]:

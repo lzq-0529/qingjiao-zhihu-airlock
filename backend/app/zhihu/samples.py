@@ -25,7 +25,7 @@ HACKATHON_SAMPLES: list[dict[str, Any]] = [
         "filename": "示例-PDF涂黑-跨境OEM合同(含红章签名).pdf",
         "category": "PDF · 涂黑",
         "description": "100% 虚构中德双语合同 PDF：文字全要素 + 红色圆形公章 + 2 处蓝黑手写签名 + 二维码原位涂黑遮盖",
-        "recommended_focus": "审阅这份跨境 OEM 合同里的 OA 90 天账期、信用证软条款、模具知识产权归属及欧盟 GDPR 数据传输风险，给出可直接发给买家的谈判修改建议。",
+        "recommended_focus": "审阅这份跨境 OEM 合同里的 90 天远期信用证（Usance L/C）软条款、模具知识产权归属及欧盟 GDPR 数据传输风险，给出可直接发给买家的谈判修改建议。",
         "text": "",
     },
     {
