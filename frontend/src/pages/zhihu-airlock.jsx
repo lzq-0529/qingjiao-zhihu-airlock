@@ -153,7 +153,7 @@ export function ZhihuAirlockPage({
   const [auditResultsByDoc, setAuditResultsByDoc] = useState({});
   const [tamperResultsByDoc, setTamperResultsByDoc] = useState({});
   const [tamperTesting, setTamperTesting] = useState(false);
-  const [reportTab, setReportTab] = useState("restored"); // "restored" | "redacted"
+  const [reportTab, setReportTab] = useState("redacted"); // "redacted" | "restored"
   const [showOutbound, setShowOutbound] = useState(false);
 
   // Section 2: Zhihu Search Pitfalls (cached per doc)
@@ -269,7 +269,7 @@ export function ZhihuAirlockPage({
     })
       .then((res) => {
         setAuditResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
-        setReportTab(res?.restore_result?.ok ? "restored" : "redacted");
+        setReportTab("redacted");
       })
       .catch(() => {})
       .finally(() => {
@@ -307,6 +307,7 @@ export function ZhihuAirlockPage({
   const selectDoc = (docId) => {
     setActiveDocId(docId);
     setFocusTouched(false);
+    setReportTab("redacted");
     onSelectDocId?.(docId);
   };
 
@@ -354,7 +355,7 @@ export function ZhihuAirlockPage({
         simulate_tamper: false,
       });
       setAuditResultsByDoc((prev) => ({ ...prev, [targetId]: res }));
-      setReportTab(res?.restore_result?.ok ? "restored" : "redacted");
+      setReportTab("redacted");
       onAuditBgChange?.({ running: false, elapsed: 0, justFinished: true });
     } catch (err) {
       setError(err?.message || "知乎直答审单请求失败");
@@ -687,19 +688,19 @@ export function ZhihuAirlockPage({
                       <div className="zhihu-seg-mini">
                         <button
                           type="button"
-                          className={reportTab === "restored" ? "active" : ""}
-                          onClick={() => setReportTab("restored")}
-                        >
-                          <Lock size={13} />
-                          <span>本地还原版（绿标为真名）</span>
-                        </button>
-                        <button
-                          type="button"
                           className={reportTab === "redacted" ? "active" : ""}
                           onClick={() => setReportTab("redacted")}
                         >
                           <ShieldCheck size={13} />
                           <span>知乎直答匿名原稿</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={reportTab === "restored" ? "active" : ""}
+                          onClick={() => setReportTab("restored")}
+                        >
+                          <Lock size={13} />
+                          <span>本地还原版（绿标为真名）</span>
                         </button>
                       </div>
                     </div>
