@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+import secrets
+import time
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -21,6 +23,7 @@ from ...zhihu import (
     HACKATHON_SAMPLES,
     build_safe_zhihu_post,
     exchange_authorization_code,
+    fetch_zhihu_user_profile,
     get_oauth_config,
     get_sample,
     get_zhihu_client,
@@ -131,13 +134,34 @@ class SafePostPayload(BaseModel):
     extra_question: str = Field(default="", max_length=400)
 
 
+_OAUTH_COOKIE = "zhihu_oauth_sid"
+_OAUTH_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def _get_oauth_session(request: Request) -> dict[str, Any] | None:
+    sid = (request.cookies.get(_OAUTH_COOKIE) or "").strip()
+    if not sid:
+        return None
+    sess = _OAUTH_SESSIONS.get(sid)
+    if not sess:
+        return None
+    expires_at = float(sess.get("expires_at") or 0)
+    if expires_at and expires_at <= time.time():
+        _OAUTH_SESSIONS.pop(sid, None)
+        return None
+    return sess
+
+
 @router.get("/status")
-def zhihu_status(include_quota: bool = Query(default=False)):
+def zhihu_status(request: Request, include_quota: bool = Query(default=False)):
     oauth_cfg = get_oauth_config()
+    sess = _get_oauth_session(request)
     return {
         **get_zhihu_client().status(include_quota=include_quota),
         "oauth_configured": oauth_cfg.configured,
         "oauth_redirect_uri": oauth_cfg.redirect_uri,
+        "oauth_authorized": bool(sess and sess.get("access_token")),
+        "oauth_profile": (sess or {}).get("profile"),
     }
 
 
@@ -149,13 +173,16 @@ def zhihu_oauth_login():
             status_code=501,
             detail="知乎 OAuth 尚未配置 app_id/app_key；黑客松演示模式已默认免登录直达完整体验。",
         )
-    return RedirectResponse(url=oauth_cfg.authorize_url())
+    state = secrets.token_urlsafe(18)
+    return RedirectResponse(url=oauth_cfg.authorize_url(state=state))
 
 
 @router.get("/oauth/callback")
 def zhihu_oauth_callback(
+    request: Request,
     authorization_code: str | None = Query(default=None),
     code: str | None = Query(default=None),
+    format: str | None = Query(default=None),
 ):
     auth_code = (authorization_code or code or "").strip()
     if not auth_code:
@@ -167,12 +194,51 @@ def zhihu_oauth_callback(
         token_data = exchange_authorization_code(oauth_cfg, auth_code)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {
-        "ok": True,
-        "token_type": token_data.get("token_type", "Bearer"),
-        "expires_in": token_data.get("expires_in", 3600),
-        "message": "知乎 OAuth 授权成功。",
+
+    access_token = str(token_data.get("access_token") or "")
+    expires_in = int(token_data.get("expires_in") or 3600)
+    client = get_zhihu_client()
+    profile = fetch_zhihu_user_profile(client.access_secret, access_token) if client.is_live else None
+
+    sid = secrets.token_urlsafe(24)
+    _OAUTH_SESSIONS[sid] = {
+        "access_token": access_token,
+        "expires_at": time.time() + max(expires_in, 60),
+        "profile": profile,
     }
+    if len(_OAUTH_SESSIONS) > 512:
+        now = time.time()
+        for old_sid in [k for k, v in _OAUTH_SESSIONS.items() if float(v.get("expires_at") or 0) <= now]:
+            _OAUTH_SESSIONS.pop(old_sid, None)
+
+    is_secure = request.url.scheme == "https" or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+    wants_json = format == "json" or "application/json" in (request.headers.get("accept") or "").lower()
+    if wants_json:
+        resp: Response = Response(
+            content='{"ok": true, "message": "知乎 OAuth 授权成功。"}',
+            media_type="application/json",
+        )
+    else:
+        resp = RedirectResponse(url="/zhihu-audit?zhihu_oauth=ok", status_code=302)
+    resp.set_cookie(
+        key=_OAUTH_COOKIE,
+        value=sid,
+        max_age=min(expires_in, 28800),
+        httponly=True,
+        samesite="lax",
+        secure=is_secure,
+        path="/",
+    )
+    return resp
+
+
+@router.post("/oauth/logout")
+def zhihu_oauth_logout(request: Request, response: Response):
+    sid = (request.cookies.get(_OAUTH_COOKIE) or "").strip()
+    if sid:
+        _OAUTH_SESSIONS.pop(sid, None)
+    response.delete_cookie(_OAUTH_COOKIE, path="/")
+    return {"ok": True}
 
 
 @router.get("/samples")

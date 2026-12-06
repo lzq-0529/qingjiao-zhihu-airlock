@@ -9,7 +9,12 @@ from .airlock import (
     verify_zero_leak,
 )
 from .client import ZhihuApiError, ZhihuOpenClient, get_zhihu_client
-from .oauth import ZhihuOAuthConfig, exchange_authorization_code, get_oauth_config
+from .oauth import (
+    ZhihuOAuthConfig,
+    exchange_authorization_code,
+    fetch_zhihu_user_profile,
+    get_oauth_config,
+)
 from .samples import HACKATHON_SAMPLES, get_sample
 
 __all__ = [

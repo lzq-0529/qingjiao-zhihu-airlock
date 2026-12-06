@@ -57,9 +57,15 @@ function ShellFrame() {
       .then((data) => setSamples(data?.samples || []))
       .catch(() => {});
     getJson("/api/zhihu/status")
-      .then((data) => setZhihuStatus(data || null))
+      .then((data) => {
+        setZhihuStatus(data || null);
+        if (new URLSearchParams(window.location.search).get("zhihu_oauth") === "ok") {
+          const name = data?.oauth_profile?.name;
+          notify(name ? `知乎账号已连接：${name}` : "知乎 OAuth 账号授权成功");
+        }
+      })
       .catch(() => {});
-  }, []);
+  }, [notify]);
 
   useEffect(() => {
     function onDocClick(event) {
@@ -189,6 +195,27 @@ function ShellFrame() {
               <ShieldCheck size={14} />
               <span>{zhihuStatus?.mode === "live" ? "知乎 API 实时" : "免密钥演示"}</span>
             </span>
+
+            {zhihuStatus?.oauth_configured && (
+              zhihuStatus?.oauth_authorized ? (
+                <button
+                  type="button"
+                  className="logout-btn"
+                  title="点击断开知乎账号授权"
+                  onClick={async () => {
+                    await postJson("/api/zhihu/oauth/logout", {}).catch(() => {});
+                    setZhihuStatus((prev) => (prev ? { ...prev, oauth_authorized: false, oauth_profile: null } : prev));
+                    notify("已退出知乎 OAuth 授权");
+                  }}
+                >
+                  <span>知乎：{zhihuStatus?.oauth_profile?.name || "已连接"}</span>
+                </button>
+              ) : (
+                <a className="logout-btn" href="/api/zhihu/oauth/login" title="使用知乎 OAuth 2.0 账号授权">
+                  <span>知乎登录</span>
+                </a>
+              )
+            )}
 
             <a className="logout-btn site-link" href={SITE_URL} target="_blank" rel="noopener" title={SITE_URL}>
               <Globe size={15} />
