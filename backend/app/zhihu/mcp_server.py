@@ -256,7 +256,8 @@ def merge_crossborder_entities(text: str, existing_items: list[EntityItem]) -> l
                 confidence=0.98,
                 start=start,
                 end=end,
-                rule_id=rule_id,
+                rule_id=None,
+                subtype=rule_id,
             )
         )
 
