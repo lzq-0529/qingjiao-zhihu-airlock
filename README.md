@@ -11,12 +11,14 @@
 
 <p align="center">
   <a href="https://hackathon.qingjiaolab.com"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-hackathon.qingjiaolab.com-1a73e8.svg"></a>
+  <a href="https://hackathon.qingjiaolab.com/demo-video.html"><img alt="Demo Video" src="https://img.shields.io/badge/Demo%20Video-1080p%20%E9%85%8D%E9%9F%B3%E5%AD%97%E5%B9%95-2563eb.svg"></a>
   <a href="https://hackathon.qingjiaolab.com/mcp"><img alt="MCP" src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2Fmcp-0f766e.svg"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-12a150.svg"></a>
   <img alt="Leak" src="https://img.shields.io/badge/Outbound%20PII%20Leak-0%25-12a150.svg">
 </p>
 
 - **免登录在线体验**：https://hackathon.qingjiaolab.com （首次打开即自动预载 5 份已脱敏多格式示例文件，已直连知乎开放平台实时 API）
+- **1080p 配音+字幕演示视频**：https://hackathon.qingjiaolab.com/demo-video.html （MP4 直链：https://hackathon.qingjiaolab.com/demo-s3.mp4 ）
 - **公开 MCP 端点**：`POST https://hackathon.qingjiaolab.com/mcp`（标准 JSON-RPC 2.0 Streamable HTTP，支持 Claude / Cursor / Codex / OpenClaw 直接接入）
 
 ---
